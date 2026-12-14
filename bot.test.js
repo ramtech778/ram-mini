@@ -151,6 +151,18 @@ test("Adult delivery remains blocked in groups", async () => {
     else process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS = previousUsers;
   }
 });
+test("owner can explicitly toggle Adult group opt-in", async () => {
+  const previous = cfg.adultGroups;
+  try {
+    assert.match((await ask(".adultgroup on")).text, /Adult group use · on/);
+    assert.equal(cfg.adultGroups, true);
+    assert.match((await ask(".adultgroup off")).text, /Adult group use · off/);
+    assert.equal(cfg.adultGroups, false);
+  } finally {
+    if (previous === undefined) delete cfg.adultGroups;
+    else cfg.adultGroups = previous;
+  }
+});
 test("queue serializes jobs and cleans after failure", async () => {
   const order = [],
     reply = async () => {};

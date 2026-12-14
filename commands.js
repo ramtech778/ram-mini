@@ -42,7 +42,7 @@ const groups = {
   "⚙ Automation · on/off":
     "welcome goodbye antispam antilink autoreact autostatus autoread autotyping",
   "◆ Owner":
-    "block unblock public private restart setmenu setalive setprefix setname",
+    "block unblock public private restart setmenu setalive setprefix setname adultgroup",
   "🔞 Adult · opt-in": "xnxx xvideo jilhub anyxxx",
 };
 const [, downloads, , , admins, toggles, controls] = Object.values(groups).map(
@@ -276,8 +276,16 @@ export async function handle(s, m) {
       }
       return await reply("✓ Group updated.");
     }
+    if (cmd === "adultgroup") {
+      if (!["on", "off"].includes(arg))
+        return await reply("⚠ Use .adultgroup on or .adultgroup off. This is an owner-only explicit opt-in.");
+      cfg.adultGroups = arg === "on";
+      save();
+      return await reply("✓ Adult group use · " + (cfg.adultGroups ? "on" : "off"));
+    }
     if (["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd)) {
-      if (group && process.env.ADULT_DOWNLOADS_ALLOW_GROUPS !== "true")
+      const groupsAllowed = cfg.adultGroups ?? process.env.ADULT_DOWNLOADS_ALLOW_GROUPS === "true";
+      if (group && !groupsAllowed)
         return await reply("⚠ 18+ commands are private-chat only by default.");
       if (!owner && process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS !== "true")
         return await reply("⚠ Adult commands are owner-only unless explicitly enabled.");
