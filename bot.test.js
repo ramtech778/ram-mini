@@ -69,6 +69,7 @@ test("supported links, hostile lookalikes and embedded link detection", () => {
   ])
     assert.ok(!link(input));
   assert.equal(detect("See https://x.com/a!"), "https://x.com/a");
+  assert.equal(detect("See https://xnxx.com/example"), undefined);
 });
 test("menu, duplicate suppression and status with media", async () => {
   const m = message(".menu");
@@ -80,6 +81,12 @@ test("menu, duplicate suppression and status with media", async () => {
   assert.match(menu(), /Adult · opt-in/);
   for (const name of ["xnxx", "xvideo", "jilhub", "anyxxx"])
     assert.ok(menu().includes(cfg.prefix + name));
+  assert.match(menu(), /18\+ AGE NOTICE/);
+  const previousMode = cfg.mode;
+  cfg.mode = "public";
+  await handle(sock, message(".menu", false));
+  assert.match(sent.at(-1).text, /Adult · opt-in/);
+  cfg.mode = previousMode;
   for (const name of ["menu", "alive"]) {
     fs.writeFileSync("media/" + name + ".mp4", "fixture");
     const r = await ask("." + name);
@@ -125,6 +132,24 @@ test("private mode, admin checks, toggles and prefix", async () => {
   await ask(".setprefix !");
   assert.ok(menu().includes("!alive"));
   await ask("!setprefix .");
+});
+test("Adult delivery remains blocked in groups", async () => {
+  const previousMode = cfg.mode;
+  const previousEnabled = process.env.ADULT_DOWNLOADS_ENABLED;
+  const previousUsers = process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS;
+  cfg.mode = "public";
+  process.env.ADULT_DOWNLOADS_ENABLED = "true";
+  process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS = "true";
+  try {
+    const result = await ask(".xnxx sample", false, "123@g.us");
+    assert.match(result.text, /private-chat only/);
+  } finally {
+    cfg.mode = previousMode;
+    if (previousEnabled === undefined) delete process.env.ADULT_DOWNLOADS_ENABLED;
+    else process.env.ADULT_DOWNLOADS_ENABLED = previousEnabled;
+    if (previousUsers === undefined) delete process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS;
+    else process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS = previousUsers;
+  }
 });
 test("queue serializes jobs and cleans after failure", async () => {
   const order = [],

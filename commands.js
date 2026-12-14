@@ -62,6 +62,8 @@ export function menu() {
           .map((s) => cfg.prefix + s)
           .join("  "),
     ),
+    "*⚠ 18+ AGE NOTICE*",
+    "Adult commands are visible in the menu for transparency, but are never automatic. Adults only; private chat only; no explicit content in groups.",
     "Only request media you have permission to save.",
   ].join("\n\n");
 }
