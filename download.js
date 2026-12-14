@@ -169,6 +169,29 @@ async function mediafire(input, file) {
       .slice(-120) || "file"
   );
 }
+async function knightDownload(url, arg, audio, doc) {
+  if (doc || (!url && !audio)) throw Error("KnightBot route unavailable");
+  const key = process.env.KNIGHTBOT_API_KEY;
+  if (!key) throw Error("KnightBot key missing");
+  const youtube = url && /(^|\.)(youtube\.com|youtu\.be)$/.test(new URL(url).hostname);
+  const route = !url ? "/api/ytmp3" : youtube ? (audio ? "/api/download/ytaudio" : "/api/download/ytmp4") : "/api/download";
+  const endpoint = new URL(route, "https://knightbotapi.stream");
+  if (url) endpoint.searchParams.set("url", url);
+  else endpoint.searchParams.set("query", arg);
+  if (youtube) endpoint.searchParams.set("format", audio ? "128kbps" : "480p");
+  else if (url) endpoint.searchParams.set("type", audio ? "mp3" : "mp4");
+  const r = await get(endpoint, {headers: {"X-API-Key": key}});
+  let json = "";
+  for await (const chunk of r.body) {
+    json += Buffer.from(chunk).toString();
+    if (json.length > 262144) throw Error("Oversized API response");
+  }
+  const data = JSON.parse(json);
+  if (data.success !== true || typeof data.result?.download !== "string") throw Error("Invalid KnightBot response");
+  const media = new URL(data.result.download);
+  if (media.origin !== endpoint.origin || media.username || media.password) throw Error("Untrusted media URL");
+  return get(media);
+}
 export async function download(cmd, arg, dir, reply, send) {
   const adult = ["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd);
   if (adult) {
@@ -286,6 +309,18 @@ export async function download(cmd, arg, dir, reply, send) {
         done = true;
         break;
       } catch { fs.rmSync(file, { force: true }); }
+    }
+    if (!done && process.env.KNIGHTBOT_API_KEY) {
+      try {
+        await reply("↻ Trying KnightBot backup…");
+        const r = await knightDownload(url, arg, audio, doc);
+        if (!r.headers.get("content-type")?.startsWith(audio ? "audio/mpeg" : "video/mp4")) {
+          await r.body?.cancel();
+          throw Error("Unexpected media format");
+        }
+        await streamTo(r.body, file);
+        done = true;
+      } catch { fs.rmSync(file, {force:true}); }
     }
     if (!done) return reply("Download provider unavailable. Check API configuration.");
   }
