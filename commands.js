@@ -9,6 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import pino from "pino";
 import { queue, download, detect, streamTo, run } from "./download.js";
+import { movieCommand } from "./movies.js";
 const log = pino({ level: "silent" });
 export function phone(value = "") {
   const n = value.trim().replace(/^\+/, "");
@@ -33,7 +34,8 @@ const brand = "𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵𝗫 ⚡";
 const groups = {
   "◈ System": "menu help alive ping uptime runtime system",
   "♫ Music & video":
-    "play song lyrics video movie ytmp3 ytmp4 ig fb tiktok twitter mediafire",
+    "play song lyrics video ytmp3 ytmp4 ig fb tiktok twitter mediafire",
+  "🎬 Movies & Anime": "movie tv anime animemovie episode",
   "⌕ Tools":
     "ytsearch google github weather translate qr shorturl sticker toimg tomp3",
   "♟ Group": "add kick promote demote group tagall hidetag",
@@ -42,7 +44,7 @@ const groups = {
   "◆ Owner":
     "block unblock public private restart setmenu setalive setprefix setname",
 };
-const [, downloads, , admins, toggles, controls] = Object.values(groups).map(
+const [, downloads, , , admins, toggles, controls] = Object.values(groups).map(
   (s) => s.split(" "),
 );
 export function menu() {
@@ -271,6 +273,7 @@ export async function handle(s, m) {
       }
       return await reply("✓ Group updated.");
     }
+    if (["movie","tv","anime","animemovie","episode"].includes(cmd)) return await movieCommand(cmd,arg,reply,send);
     if (downloads.includes(cmd) && cmd !== "lyrics")
       return await queue(sender, reply, (dir) =>
         download(cmd, arg, dir, reply, send),
