@@ -1,47 +1,147 @@
-import 'dotenv/config';
-import makeWASocket,{useMultiFileAuthState,DisconnectReason,downloadMediaMessage} from '@whiskeysockets/baileys';
-import pino from 'pino';
-import {createInterface} from 'node:readline';
-import fs from 'node:fs';
-import os from 'node:os';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {mkdtemp,rm} from 'node:fs/promises';
-import path from 'node:path';
-const exec=promisify(execFile), log=pino({level:'silent'});
-fs.mkdirSync('media',{recursive:true});
-const cfg={prefix:'.',mode:'private',...JSON.parse(fs.existsSync('settings.json')?fs.readFileSync('settings.json','utf8'):'{}')};
-const save=()=>fs.writeFileSync('settings.json',JSON.stringify(cfg));
-const brand='𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵𝗫 ⚡';
-let menu='⚡ RAM MINI BOT\n.menu .alive .ping .uptime .runtime .system .help\n.play .song .video .ytmp3 .ytmp4 .ig .fb .tiktok .twitter\n.ytsearch .google .github .weather .translate .qr .shorturl .sticker .toimg .tomp3 .welcome .goodbye .autoread .autotyping .autostatus .autoreact .antilink .antispam\n.kick .promote .demote .group .tagall\n.block .unblock .public .private .restart .setmenu .setalive .setprefix .setname\n'+brand;
-const mb=n=>(n/1048576).toFixed(1)+' MB';
-function status(){const read=p=>{try{return fs.readFileSync(p,'utf8').trim()}catch{return ''}};const lim=Number(read('/sys/fs/cgroup/memory.max')||read('/sys/fs/cgroup/memory/memory.limit_in_bytes'));const used=Number(read('/sys/fs/cgroup/memory.current')||read('/sys/fs/cgroup/memory/memory.usage_in_bytes'));const d=fs.statfsSync('.');return '🟢 RAM MINI ALIVE\nRAM limit: '+(lim>0&&lim<1e15?mb(lim):'unknown')+'\nContainer RAM used: '+(used>0?mb(used):'unknown')+'\nProcess RAM: '+mb(process.memoryUsage().rss)+'\nFilesystem total: '+mb(d.blocks*d.bsize)+'\nFilesystem free: '+mb(d.bavail*d.bsize)+'\nCPU visible: '+os.availableParallelism()+'\nLoad: '+os.loadavg()[0].toFixed(2)+'\nUptime: '+Math.floor(process.uptime())+'s\nNode: '+process.version+'\n'+new Date().toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST\n'+brand;}
-let busy=false;
-const recent=new Map();
-const toggle=(key,arg)=>{if(!['on','off'].includes(arg))return key+': '+(cfg[key]?'on':'off');cfg[key]=arg==='on';save();return key+': '+arg;};
-let pairNumber=process.env.PAIR_NUMBER?.replace(/\D/g,'')||'';
-async function start(){const {state,saveCreds}=await useMultiFileAuthState('session');if(!state.creds.registered&&!pairNumber){const rl=createInterface({input:process.stdin,output:process.stdout,terminal:false});console.log('RAM MINI BOT — Enter WhatsApp number with country code (digits only):');pairNumber=await new Promise((resolve,reject)=>{rl.on('line',line=>{const n=line.trim().replace(/^\+/,'');if(/^[1-9]\d{7,14}$/.test(n)){resolve(n);rl.close();}else console.log('Invalid number. Enter country code and number:');});rl.on('close',()=>reject(new Error('Console input closed')));});}let pairingRequested=false;const s=makeWASocket({auth:state,logger:log,browser:['RAM Mini','Chrome','1.0']});s.ev.on('creds.update',saveCreds);s.ev.on('group-participants.update',async e=>{if((e.action==='add'&&cfg.welcome)||(e.action==='remove'&&cfg.goodbye)){await s.sendMessage(e.id,{text:(e.action==='add'?'Welcome!':'Goodbye!')}).catch(()=>{});}});s.ev.on('connection.update',({connection,lastDisconnect,qr:q})=>{if(q&&!state.creds.registered&&!pairingRequested){pairingRequested=true;console.log('Generating pairing code...');s.requestPairingCode(pairNumber).then(code=>console.log('Pairing Code:',code)).catch(e=>{pairingRequested=false;console.error('Pairing failed:',e.message);});}if(connection==='open')console.log('Connected');if(connection==='close'&&lastDisconnect?.error?.output?.statusCode!==DisconnectReason.loggedOut)setTimeout(()=>start().catch(console.error),5000)});
-s.ev.on('messages.upsert',async({messages,type})=>{if(type!=='notify')return;for(const m of messages){const j=m.key.remoteJid;if(!j||!m.message)continue;if(j==='status@broadcast'){if(cfg.autostatus)await s.readMessages([m.key]).catch(()=>{});continue;}const msg=m.message;const body=msg.conversation||msg.extendedTextMessage?.text||msg.videoMessage?.caption||'';if(j.endsWith('@g.us')&&!m.key.fromMe&&(cfg.antilink||cfg.antispam)){const k=j+':'+m.key.participant;const now=Date.now();if(recent.size>5000)recent.clear();const times=(recent.get(k)||[]).filter(t=>now-t<10000);times.push(now);recent.set(k,times);if((cfg.antilink&&/https?:\/\/chat\.whatsapp\.com\//i.test(body))||(cfg.antispam&&times.length>6)){try{const meta=await s.groupMetadata(j);const actor=meta.participants.find(p=>p.id===m.key.participant);if(actor&&!actor.admin)await s.sendMessage(j,{delete:m.key});}catch{}continue;}}if(!body.startsWith(cfg.prefix))continue;const [cmd,...args]=body.slice(cfg.prefix.length).trim().split(/\s+/);const arg=args.join(' '),sender=m.key.participant||j,owner=m.key.fromMe||sender.split('@')[0]===process.env.OWNER_NUMBER;if(cfg.mode==='private'&&!owner)continue;if(cfg.autoreact)await s.sendMessage(j,{react:{text:'⚡',key:m.key}}).catch(()=>{});if(cfg.autoread)await s.readMessages([m.key]).catch(()=>{});if(cfg.autotyping)await s.sendPresenceUpdate('composing',j).catch(()=>{});const reply=text=>s.sendMessage(j,{text},{quoted:m});const video=async(name,caption)=>{const f='media/'+name+'.mp4';return fs.existsSync(f)?s.sendMessage(j,{video:{url:f},caption},{quoted:m}):reply(caption)};try{switch(cmd){
-case 'antilink':case 'antispam':case 'autoreact':case 'autoread':case 'autotyping':case 'autostatus':case 'welcome':case 'goodbye':if(owner)await reply(toggle(cmd,arg));break;
-case 'weather':{if(!arg)throw Error('Enter city');const res=await fetch('https://wttr.in/'+encodeURIComponent(arg)+'?format=3',{signal:AbortSignal.timeout(10000)});if(!res.ok)throw Error('Weather unavailable');await reply(await res.text());break;}
-case 'shorturl':{const u=new URL(arg);if(!['https:','http:'].includes(u.protocol))throw Error('HTTP URL required');const res=await fetch('https://tinyurl.com/api-create.php?url='+encodeURIComponent(u.href),{signal:AbortSignal.timeout(10000)});if(!res.ok)throw Error('Shortener unavailable');await reply(await res.text());break;}
-case 'qr':{if(!arg||arg.length>500)throw Error('Enter text up to 500 characters');const QR=(await import('qrcode')).default;await s.sendMessage(j,{image:await QR.toBuffer(arg)},{quoted:m});break;}
-case 'translate':{const [lang,...words]=args;if(!/^[a-z]{2}$/.test(lang)||!words.length)throw Error('Usage: .translate en text');const res=await fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(words.join(' '))+'&langpair=bn%7C'+lang,{signal:AbortSignal.timeout(10000)});const data=await res.json();await reply(data.responseData?.translatedText||'Unavailable');break;}
-case 'sticker':case 'toimg':case 'tomp3':{const quoted=msg.extendedTextMessage?.contextInfo;const source=quoted?.quotedMessage?{key:{remoteJid:j,id:quoted.stanzaId,participant:quoted.participant},message:quoted.quotedMessage}:m;const b=await downloadMediaMessage(source,'buffer',{}, {logger:log,reuploadRequest:s.updateMediaMessage});if(b.length>20*1024*1024)throw Error('Max 20 MB');const dir=await mkdtemp(path.join(os.tmpdir(),'ram-convert-'));try{const input=path.join(dir,'input');fs.writeFileSync(input,b);const out=path.join(dir,cmd==='sticker'?'out.webp':cmd==='toimg'?'out.png':'out.mp3');await exec('ffmpeg',['-y','-i',input,...(cmd==='sticker'?['-t','6','-vf','scale=512:512:force_original_aspect_ratio=decrease','-an']:cmd==='toimg'?['-frames:v','1']:['-vn']),out],{timeout:60000});await s.sendMessage(j,cmd==='sticker'?{sticker:{url:out}}:cmd==='toimg'?{image:{url:out}}:{audio:{url:out},mimetype:'audio/mpeg'},{quoted:m});}finally{await rm(dir,{recursive:true,force:true});}break;}
-case 'menu':case 'help':await video('menu',menu);break;
-case 'alive':await video('alive',status());break;
-case 'system':await reply(status());break;
-case 'uptime':case 'runtime':await reply(Math.floor(process.uptime())+' seconds');break;
-case 'ping':{const t=Date.now();await reply('Pong!');await reply('Send latency: '+(Date.now()-t)+' ms');break;}
-case 'public':case 'private':if(owner){cfg.mode=cmd;save();await reply(cmd+' mode');}break;
-case 'setprefix':if(owner&&arg.length===1){cfg.prefix=arg;save();await reply('Prefix updated');}break;
-case 'setname':if(owner&&arg){cfg.name=arg;save();await s.updateProfileName(arg);await reply('Updated');}break;
-case 'restart':if(owner){await reply('Restart requested');process.exit(1)}break;
-case 'setmenu':case 'setalive':if(owner){if(!msg.videoMessage){await reply('Send MP4 with command as caption');break;}const b=await downloadMediaMessage(m,'buffer',{}, {logger:log,reuploadRequest:s.updateMediaMessage});if(b.length>20*1024*1024)throw Error('Max 20 MB');fs.writeFileSync('media/'+cmd.slice(3)+'.mp4',b);await reply('Video saved');}break;
-case 'google':case 'ytsearch':await reply((cmd==='google'?'https://www.google.com/search?q=':'https://www.youtube.com/results?search_query=')+encodeURIComponent(arg));break;
-case 'github':await reply('https://github.com/'+encodeURIComponent(arg));break;
-case 'block':case 'unblock':if(owner&&!j.endsWith('@g.us'))await s.updateBlockStatus(j,cmd);break;
-case 'kick':case 'promote':case 'demote':case 'group':case 'tagall':if(owner&&j.endsWith('@g.us')){const meta=await s.groupMetadata(j);if(cmd==='tagall'){await s.sendMessage(j,{text:arg||'Group announcement',mentions:meta.participants.map(p=>p.id)});}else if(cmd==='group'){await s.groupSettingUpdate(j,arg==='close'?'announcement':'not_announcement');}else{const ids=msg.extendedTextMessage?.contextInfo?.mentionedJid||[];if(ids.length)await s.groupParticipantsUpdate(j,ids,cmd==='kick'?'remove':cmd);else await reply('Mention a member');}}break;
-case 'play':case 'song':case 'video':case 'ytmp3':case 'ytmp4':case 'ig':case 'fb':case 'tiktok':case 'twitter':{if(busy){await reply('Download busy');break;}if(!arg){await reply('Send public media link you have permission to save, or song name');break;}const audio=['play','song','ytmp3'].includes(cmd);let input=arg;if(!/^https:\/\//i.test(input)){if(!audio)throw Error('HTTPS media link required');input='ytsearch1:'+input;}else{const u=new URL(input);if(!['youtube.com','youtu.be','instagram.com','facebook.com','fb.watch','tiktok.com','twitter.com','x.com'].some(h=>u.hostname===h||u.hostname.endsWith('.'+h)))throw Error('Unsupported site');}busy=true;let dir;try{dir=await mkdtemp(path.join(os.tmpdir(),'ram-mini-'));await reply('Downloading permitted media…');await exec('yt-dlp',['--no-playlist','-o',path.join(dir,'media.%(ext)s'),...(audio?['-x','--audio-format','mp3']:['-f','b[ext=mp4]/b','--recode-video','mp4']), '--',input],{timeout:600000});const f=fs.readdirSync(dir).find(x=>x.endsWith(audio?'.mp3':'.mp4'));if(!f)throw Error('No media downloaded');const file=path.join(dir,f);await s.sendMessage(j,audio?{audio:{url:file},mimetype:'audio/mpeg'}:{video:{url:file},caption:brand},{quoted:m});}finally{busy=false;if(dir)await rm(dir,{recursive:true,force:true});}break;}
-default:await reply('Command not available yet. Use '+cfg.prefix+'menu');}}catch(e){await reply('Error: '+String(e.message).slice(0,180));}}});}
-start().catch(console.error);
+import "dotenv/config";
+import fs from "node:fs";
+import { createInterface } from "node:readline";
+import makeWASocket, {
+  Browsers,
+  DisconnectReason,
+  useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
+import pino from "pino";
+import { cfg, handle, phone } from "./commands.js";
+import { backup, restore, valid } from "./session.js";
+import { setup } from "./check.js";
+process.umask(0o077);
+setup();
+const logger = pino();
+function fail(event, error) {
+  logger.error({ event, type: error?.name, status: error?.output?.statusCode });
+}
+process.on("uncaughtException", (e) => {
+  fail("fatal", e);
+  process.exit(1);
+});
+process.on("unhandledRejection", (e) => {
+  fail("rejection", e);
+  process.exit(1);
+});
+fs.mkdirSync("media", { recursive: true });
+fs.mkdirSync(".work", { recursive: true });
+for (const dir of fs.readdirSync(".work"))
+  if (/^job-[\w-]{6}$/.test(dir))
+    fs.rmSync(".work/" + dir, { recursive: true, force: true });
+try {
+  restore();
+} catch {
+  console.error(
+    "Check session and backups. For revoked credentials move all session directories aside before pairing.",
+  );
+  process.exit(2);
+}
+const { state, saveCreds } = await useMultiFileAuthState("session");
+let number = phone(process.env.PAIR_NUMBER);
+let health = "waiting for input";
+setInterval(() => {
+  process.send?.("heartbeat");
+}, 15000).unref();
+setInterval(
+  () =>
+    logger.info({
+      health,
+      rssMiB: Math.round(process.memoryUsage().rss / 1048576),
+      uptime: Math.round(process.uptime()),
+    }),
+  300000,
+).unref();
+if (!valid("session") && !number) {
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  console.log(
+    "RAM MINI BOT • Enter WhatsApp number with country code, e.g. +14155552671",
+  );
+  for await (const line of rl) {
+    number = phone(line);
+    if (number) break;
+    console.warn("Invalid international number. Try again.");
+  }
+  rl.close();
+  if (!number) {
+    console.error(
+      "No console input. Set PAIR_NUMBER in private environment variables.",
+    );
+    process.exit(2);
+  }
+  process.send?.({ number });
+}
+health = "connecting";
+const s = makeWASocket({
+  auth: state,
+  logger: pino({ level: "silent" }),
+  browser: Browsers.ubuntu("Chrome"),
+  markOnlineOnConnect: false,
+  syncFullHistory: false,
+});
+let saving = Promise.resolve(),
+  requested = false,
+  closing = false;
+s.ev.on("creds.update", () => {
+  saving = saving.then(saveCreds);
+});
+s.ev.on("group-participants.update", async (e) => {
+  if (
+    (e.action === "add" && cfg.welcome) ||
+    (e.action === "remove" && cfg.goodbye)
+  )
+    await s
+      .sendMessage(e.id, { text: e.action === "add" ? "Welcome!" : "Goodbye!" })
+      .catch((err) => fail("greeting", err));
+});
+async function exit(code) {
+  if (closing) return;
+  closing = true;
+  await saving;
+  process.exit(code);
+}
+s.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
+  if (connection === "close") {
+    const status = lastDisconnect?.error?.output?.statusCode;
+    logger.warn({ event: "disconnected", status });
+    if (status === DisconnectReason.loggedOut) {
+      fs.writeFileSync("session/revoked", "");
+      console.error(
+        "Logged out. Move session and backup folders aside to pair again.",
+      );
+      return exit(2);
+    }
+    return exit(
+      [
+        DisconnectReason.connectionReplaced,
+        DisconnectReason.forbidden,
+      ].includes(status)
+        ? 2
+        : 1,
+    );
+  }
+  if (connection === "open") {
+    health = "connected";
+    logger.info("WhatsApp connected");
+    await saving;
+    backup();
+  }
+  if (qr && !requested && !state.creds.account && number) {
+    requested = true;
+    try {
+      const code = await s.requestPairingCode(number);
+      console.log("Private pairing code •", code);
+    } catch (e) {
+      fail("pairing_failed", e);
+      await exit(1);
+    }
+  }
+});
+setInterval(() => {
+  if (health === "connected") backup();
+}, 600000).unref();
+s.ev.on("messages.upsert", ({ type, messages }) => {
+  if (type === "notify")
+    for (const m of messages)
+      handle(s, m).catch((e) => fail("message_failed", e));
+});

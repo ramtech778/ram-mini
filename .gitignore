@@ -2,3 +2,12 @@ node_modules/
 session/
 .env
 settings.json
+
+.env.*
+!.env.example
+session*/
+*.log
+*.tmp
+.cache/
+.work/
+.venv/

@@ -1,18 +1,20 @@
 {
   "name": "ram-mini",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
-    "start": "node index.js"
+    "start": "node start.js",
+    "test": "node bot.test.js",
+    "check": "node check.js"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "^6.7.18",
-    "pino": "^9.0.0",
+    "@whiskeysockets/baileys": "7.2.2",
     "dotenv": "^16.4.7",
-    "qrcode-terminal": "^0.12.0",
+    "libphonenumber-js": "^1.12.0",
+    "pino": "^9.0.0",
     "qrcode": "^1.5.4"
   }
 }

@@ -1,0 +1,1 @@
+Place original MP4 files here as `menu.mp4` and `alive.mp4`. Until supplied, the corresponding commands send text. Direct file uploads preserve the original bytes and audio. For chat updates send as an MP4 document and reply with the owner command to avoid phone-side video compression. WhatsApp can still process outgoing videos.
