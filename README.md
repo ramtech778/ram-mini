@@ -88,3 +88,21 @@ The following template uses placeholders. Replace every value with verified reco
 - Movie Box runs first for approved subjects with pinned file IDs, hosts, sizes and hashes. Missing dependencies, restrictions, timeouts, mismatches and incomplete files trigger fallback. The existing `MEDIA_PROVIDER_URL` setting supplies the base for `/embed/download/{kind}/{id}/…` when the entry includes `provider`. It must return a direct MP4 matching the recorded size and digest. HTML embeds and unverified default domains are excluded.
 - Within a provider, the bot prefers the highest resolution that fits `MAX_FILE_MB`. It checks transfer size, SHA-256 and FFmpeg video packet parsing before delivery. Each failed transfer gets one retry with a fresh file. `DOWNLOAD_TIMEOUT_MS` applies to each transfer. Only fallback URLs explicitly marked public and free of query strings and fragments are shared. Signed URLs stay private. Oversized public files require enough temporary space for verification and are delivered by link only.
 - Confirm the exact ID before adding a title. Title searches can return similarly named releases. On a blocked metadata endpoint, use the numeric ID for an already approved entry. Retain the catalog and virtual environment across redeployments.
+
+## WhatsApp Channel replies
+
+Set these values in the hosting panel or private `.env` file and restart the bot.
+
+```dotenv
+CHANNEL_JID=
+CHANNEL_NAME=RAM MINI BOT
+CHANNEL_URL=
+CHANNEL_FORWARD=true
+```
+
+Use the channel's numeric JID ending in `@newsletter` and its official HTTPS WhatsApp channel invite URL. Copy the channel link itself without tracking parameters or a post number. Use the actual channel name. The JID and invite code are different identifiers. Confirm they belong to the same channel before enabling forwarding.
+
+- Generated replies such as menu, alive, text, images, videos, documents and download updates include the configured name and link. Audio, stickers and long captions use a separate link message. A missing or invalid URL leaves ordinary replies unchanged. Reactions and moderation actions do not receive links.
+- To forward a real post, the owner can send `.channel 123` in the destination chat, replacing 123 with the numeric server post ID from the channel post link. The linked account must have access to the channel. The bot checks up to 24 recent direct channel posts held in memory, then requests up to 50 channel updates from WhatsApp. Only a matching server ID and supported post content can be forwarded. Quoted messages and user-supplied forwarding labels cannot supply attribution.
+- Set `CHANNEL_FORWARD=false` to disable channel forwarding while retaining the link on generated replies. Leave `CHANNEL_URL` blank to remove that link. If a channel-attributed send fails, the bot retries once as an ordinary forward and sends the configured link separately. If the original post cannot be verified, the bot sends a text notice instead.
+- Baileys 7.2.2 serialization is covered by `npm test`. Client rendering, access to channel history and delivery of older media depend on WhatsApp. After setup, check `.menu`, `.alive`, an audio download and a known `.channel` post in a private test chat.

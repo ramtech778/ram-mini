@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { sendReply, rememberPost } from "./channel.js";
 import fs from "node:fs";
 import { createInterface } from "node:readline";
 import makeWASocket, {
@@ -90,9 +91,9 @@ s.ev.on("group-participants.update", async (e) => {
     (e.action === "add" && cfg.welcome) ||
     (e.action === "remove" && cfg.goodbye)
   )
-    await s
-      .sendMessage(e.id, { text: e.action === "add" ? "Welcome!" : "Goodbye!" })
-      .catch((err) => fail("greeting", err));
+    await sendReply(s, e.id, {
+      text: e.action === "add" ? "Welcome!" : "Goodbye!",
+    }).catch((err) => fail("greeting", err));
 });
 async function exit(code) {
   if (closing) return;
@@ -141,7 +142,14 @@ setInterval(() => {
   if (health === "connected") backup();
 }, 600000).unref();
 s.ev.on("messages.upsert", ({ type, messages }) => {
-  if (type === "notify")
-    for (const m of messages)
+  for (const m of messages) {
+    if (m.key?.remoteJid?.endsWith("@newsletter")) {
+      try {
+        rememberPost(m);
+      } catch (e) {
+        fail("channel_post", e);
+      }
+    } else if (type === "notify")
       handle(s, m).catch((e) => fail("message_failed", e));
+  }
 });

@@ -1,3 +1,4 @@
+import { sendReply, forwardPost } from "./channel.js";
 import {
   downloadMediaMessage,
   normalizeMessageContent,
@@ -42,7 +43,7 @@ const groups = {
   "⚙ Automation · on/off":
     "welcome goodbye antispam antilink autoreact autostatus autoread autotyping",
   "◆ Owner":
-    "block unblock public private restart setmenu setalive setprefix setname adultgroup",
+    "block unblock public private restart setmenu setalive setprefix setname adultgroup channel",
   "🔞 Adult · opt-in": "xnxx xvideo jilhub anyxxx",
 };
 const [, downloads, , , admins, toggles, controls] = Object.values(groups).map(
@@ -161,7 +162,7 @@ export async function handle(s, m) {
         (x) => x && jidNormalizedUser(x) === number + "@s.whatsapp.net",
       ),
     );
-  const send = (data) => s.sendMessage(j, data, { quoted: m });
+  const send = (data) => sendReply(s, j, data, { quoted: m });
   const reply = (text) => send({ text });
   const video = (name, caption) =>
     fs.existsSync("media/" + name + ".mp4")
@@ -384,11 +385,7 @@ export async function handle(s, m) {
         if (!arg || arg.length > 500)
           throw Error("Enter text up to 500 characters");
         const QR = (await import("qrcode")).default;
-        await s.sendMessage(
-          j,
-          { image: await QR.toBuffer(arg) },
-          { quoted: m },
-        );
+        await send({ image: await QR.toBuffer(arg) });
         break;
       }
       case "translate": {
@@ -456,6 +453,8 @@ export async function handle(s, m) {
         });
         break;
       }
+      case "channel":
+        return await forwardPost(s, j, arg, reply);
       case "menu":
       case "help":
         await video("menu", menu());

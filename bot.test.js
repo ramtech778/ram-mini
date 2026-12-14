@@ -701,3 +701,164 @@ test("rights are per edition and expired entries fail closed", (t) => {
   assert.deepEqual(rights("tv:1:1:3"), {});
   assert.deepEqual(rights("movie:1"), {});
 });
+
+import { generateWAMessageContent, proto } from "@whiskeysockets/baileys";
+import { sendReply, rememberPost, forwardPost } from "./channel.js";
+const channelSettings = {
+  CHANNEL_JID: "120000001@newsletter",
+  CHANNEL_NAME: "RAM MINI BOT",
+  CHANNEL_URL: "https://whatsapp.com/channel/TestCode",
+  CHANNEL_FORWARD: "true",
+};
+test("generated replies retain original data and quotes without claiming channel provenance", async (t) => {
+  cinemaEnv(t, channelSettings);
+  const quoted = message(".menu");
+  for (const type of ["image", "video", "document"]) {
+    const data = {
+      [type]: { url: "input" },
+      caption: "Original",
+      mentions: [sender],
+    };
+    await sendReply(sock, sender, data, { quoted });
+    const result = sent.at(-1);
+    assert.equal(
+      result.caption,
+      "Original\n\nRAM MINI BOT · " + channelSettings.CHANNEL_URL,
+    );
+    assert.equal(result[type], data[type]);
+    assert.equal(data.caption, "Original");
+    assert.equal(result.contextInfo, undefined);
+    assert.deepEqual(result.mentions, [sender]);
+  }
+  const audio = { audio: { url: "track.mp3" }, mimetype: "audio/mpeg" };
+  await sendReply(sock, sender, audio);
+  assert.equal(sent.at(-2), audio);
+  assert.ok(sent.at(-1).text.includes(channelSettings.CHANNEL_URL));
+  const long = { video: { url: "input" }, caption: "x".repeat(1020) };
+  await sendReply(sock, sender, long);
+  assert.equal(sent.at(-2), long);
+  assert.ok(sent.at(-1).text.includes(channelSettings.CHANNEL_URL));
+  for (const command of [".menu", ".alive", ".qr test", ".uptime"]) {
+    const data = await ask(command);
+    assert.ok(
+      (data.caption || data.text).includes(channelSettings.CHANNEL_URL),
+    );
+    assert.equal(data.contextInfo, undefined);
+  }
+});
+test("installed Baileys serializes genuine newsletter metadata for all six message types", async (t) => {
+  cinemaEnv(t, channelSettings);
+  const jid = channelSettings.CHANNEL_JID;
+  for (const [i, type] of [
+    "conversation",
+    "extendedTextMessage",
+    "imageMessage",
+    "videoMessage",
+    "audioMessage",
+    "documentMessage",
+  ].entries()) {
+    const id = String(400 + i);
+    const payload =
+      type === "conversation"
+        ? "Post"
+        : type === "extendedTextMessage"
+          ? { text: "Post" }
+          : type === "audioMessage"
+            ? { seconds: 3 }
+            : { caption: "Post" };
+    rememberPost({
+      key: { remoteJid: jid, server_id: id, id: "client-id" },
+      message: { [type]: payload },
+    });
+    const result = await ask(".channel " + id);
+    assert.ok(result.forward);
+    const encoded = await generateWAMessageContent(result, {});
+    const decoded = proto.Message.decode(
+      proto.Message.encode(encoded).finish(),
+    );
+    const content =
+      decoded[type === "conversation" ? "extendedTextMessage" : type];
+    assert.equal(
+      content.text || content.caption || content.seconds,
+      type === "audioMessage" ? 3 : "Post",
+    );
+    assert.equal(content.contextInfo.isForwarded, true);
+    assert.deepEqual(
+      content.contextInfo.forwardedNewsletterMessageInfo.toJSON(),
+      {
+        newsletterJid: jid,
+        newsletterName: "RAM MINI BOT",
+        serverMessageId: Number(id),
+      },
+    );
+  }
+});
+test("forged attribution, wrong source, missing server ID and non-owner are rejected", async (t) => {
+  cinemaEnv(t, channelSettings);
+  for (const key of [
+    { remoteJid: sender, server_id: "802" },
+    { remoteJid: "999@newsletter", server_id: "802" },
+    { remoteJid: channelSettings.CHANNEL_JID, id: "802" },
+  ]) {
+    rememberPost({
+      key,
+      message: {
+        extendedTextMessage: {
+          text: "wrong",
+          contextInfo: {
+            forwardedNewsletterMessageInfo: {
+              newsletterJid: channelSettings.CHANNEL_JID,
+              serverMessageId: 802,
+            },
+          },
+        },
+      },
+    });
+  }
+  assert.match((await ask(".channel 802")).text, /Could not verify/);
+  const previous = cfg.mode;
+  try {
+    cfg.mode = "public";
+    assert.match((await ask(".channel 400", false)).text, /Owner only/);
+  } finally {
+    cfg.mode = previous;
+  }
+  process.env.CHANNEL_FORWARD = "false";
+  assert.match((await ask(".channel 400")).text, /unavailable/);
+  process.env.CHANNEL_URL = "https://whatsapp.com.evil.example/channel/a";
+  await sendReply(sock, sender, { text: "plain" });
+  assert.deepEqual(sent.at(-1), { text: "plain" });
+});
+test("lookup matches server ID, retries a rejected channel forward once and preserves the post", async (t) => {
+  cinemaEnv(t, channelSettings);
+  const attempts = [];
+  const s = {
+    newsletterFetchMessages: async (jid) => ({
+      tag: "messages",
+      attrs: { jid },
+      content: [
+        {
+          tag: "message",
+          attrs: { server_id: "803" },
+          content: [
+            {
+              tag: "plaintext",
+              content: proto.Message.encode({
+                conversation: "Verified",
+              }).finish(),
+            },
+          ],
+        },
+      ],
+    }),
+    sendMessage: async (j, data) => {
+      attempts.push(data);
+      if (data.contextInfo) throw Error("metadata rejected");
+    },
+  };
+  await forwardPost(s, sender, "803", () => assert.fail());
+  assert.equal(attempts.length, 3);
+  assert.equal(attempts[1].forward.message.conversation, "Verified");
+  assert.equal(attempts[1].contextInfo, undefined);
+  assert.ok(attempts[2].text.includes(channelSettings.CHANNEL_URL));
+});
