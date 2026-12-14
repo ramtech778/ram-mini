@@ -77,6 +77,9 @@ test("menu, duplicate suppression and status with media", async () => {
   await handle(sock, m);
   assert.equal(sent.length, count);
   assert.equal(sent.at(-1).text, menu());
+  assert.match(menu(), /Adult · opt-in/);
+  for (const name of ["xnxx", "xvideo", "jilhub", "anyxxx"])
+    assert.ok(menu().includes(cfg.prefix + name));
   for (const name of ["menu", "alive"]) {
     fs.writeFileSync("media/" + name + ".mp4", "fixture");
     const r = await ask("." + name);
@@ -183,6 +186,31 @@ test("API fallback after extractor failure", async (t) => {
   } finally {
     process.env.PATH = path;
     delete process.env.DOWNLOAD_API;
+  }
+});
+test("Adult downloader accepts the xnxx_downlode_api alias", async (t) => {
+  process.env.xnxx_downlode_api = "https://adult-provider.invalid/api";
+  t.mock.method(global, "fetch", async (url, opt) => {
+    assert.equal(url, process.env.xnxx_downlode_api);
+    assert.equal(JSON.parse(opt.body).format, "mp4");
+    return new Response("adult-fixture", { headers: { "Content-Type": "video/mp4" } });
+  });
+  try {
+    await queue(
+      "adult-alias",
+      async () => {},
+      (dir) =>
+        download(
+          "xnxx",
+          "authorized sample",
+          dir,
+          async () => {},
+          async (data) => assert.equal(fs.readFileSync(data.video.url, "utf8"), "adult-fixture"),
+        ),
+    );
+    assert.equal(fetch.mock.callCount(), 1);
+  } finally {
+    delete process.env.xnxx_downlode_api;
   }
 });
 test(

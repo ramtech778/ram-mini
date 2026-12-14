@@ -43,6 +43,7 @@ const groups = {
     "welcome goodbye antispam antilink autoreact autostatus autoread autotyping",
   "◆ Owner":
     "block unblock public private restart setmenu setalive setprefix setname",
+  "🔞 Adult · opt-in": "xnxx xvideo jilhub anyxxx",
 };
 const [, downloads, , , admins, toggles, controls] = Object.values(groups).map(
   (s) => s.split(" "),
@@ -272,6 +273,17 @@ export async function handle(s, m) {
           );
       }
       return await reply("✓ Group updated.");
+    }
+    if (["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd)) {
+      if (group && process.env.ADULT_DOWNLOADS_ALLOW_GROUPS !== "true")
+        return await reply("⚠ 18+ commands are private-chat only by default.");
+      if (!owner && process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS !== "true")
+        return await reply("⚠ Adult commands are owner-only unless explicitly enabled.");
+      if (process.env.ADULT_DOWNLOADS_ENABLED !== "true")
+        return await reply("⚠ Adult downloader is disabled. Set ADULT_DOWNLOADS_ENABLED=true after configuring an authorized provider.");
+      return await queue(sender, reply, (dir) =>
+        download(cmd, arg, dir, reply, send),
+      );
     }
     if (["movie","tv","anime","animemovie","episode"].includes(cmd)) return await movieCommand(cmd,arg,reply,send);
     if (downloads.includes(cmd) && cmd !== "lyrics")

@@ -169,6 +169,40 @@ async function mediafire(input, file) {
   );
 }
 export async function download(cmd, arg, dir, reply, send) {
+  const adult = ["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd);
+  if (adult) {
+    if (!arg) return reply("⚠ Send a search name or a direct HTTPS URL.");
+    const api = process.env.DOWNLOAD_API || process.env.xnxx_downlode_api;
+    if (!api || new URL(api).protocol !== "https:")
+      return reply("⚠ Configure DOWNLOAD_API or xnxx_downlode_api with an authorized HTTPS provider.");
+    let url;
+    try {
+      const candidate = new URL(arg);
+      if (candidate.protocol !== "https:" || candidate.username || candidate.password || candidate.port)
+        throw Error();
+      url = candidate.href;
+    } catch {
+      url = undefined;
+    }
+    const file = dir + "/media.mp4";
+    await reply("↓ Adult provider request • Only save authorized content.");
+    const r = await get(api, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(process.env.DOWNLOAD_KEY
+          ? { authorization: "Bearer " + process.env.DOWNLOAD_KEY }
+          : {}),
+      },
+      body: JSON.stringify({ url, query: url ? undefined : arg, format: "mp4", maxBytes: limit }),
+    });
+    if (!r.headers.get("content-type")?.startsWith("video/mp4"))
+      throw Error("Unexpected adult provider format");
+    await streamTo(r.body, file);
+    const size = fs.statSync(file).size;
+    await reply("↑ Sending " + (size / MiB).toFixed(1) + " MB…");
+    return send({ video: { url: file }, mimetype: "video/mp4" });
+  }
   const audio = ["play", "song", "ytmp3"].includes(cmd);
   const url = link(arg);
   const doc = url && /(^|\.)mediafire\.com$/.test(new URL(url).hostname);

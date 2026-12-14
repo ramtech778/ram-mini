@@ -23,6 +23,7 @@ For a local setup run `npm ci`, optionally copy `.env.example` to `.env`, then r
 - Both owner and bot must be group admins for `.add 14155552671`, `.kick`, `.promote`, `.demote`, `.group open|close`, `.tagall` and `.hidetag`. Mention or reply to a member for role changes and removal.
 - Owner toggles take `on` or `off` and apply globally. Use `.welcome`, `.goodbye`, `.autoreact`, `.autotyping`, `.autostatus`, `.autoread`, `.antilink` (WhatsApp invites) and `.antispam` (over six messages in ten seconds). Moderation requires bot admin rights and exempts owners and admins.
 - Owner controls include `.private`, `.public`, `.restart`, `.setname`, `.setprefix`, `.block` and `.unblock` (direct chats). Reply to an MP4 with `.setmenu` or `.setalive`. See [media setup](media/README.md).
+- The separate **Adult · opt-in** menu contains `.xnxx`, `.xvideo`, `.jilhub` and `.anyxxx`. They are disabled by default, owner-only and private-chat-only unless explicitly enabled. Configure an authorized HTTPS POST provider with `DOWNLOAD_API` or the backward-compatible `xnxx_downlode_api` alias; no provider or secret is bundled.
 
 ## Download limits and privacy
 
