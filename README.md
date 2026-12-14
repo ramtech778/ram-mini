@@ -1,0 +1,2 @@
+# RAM MINI BOT
+Node.js 20+; install with npm install and run npm start. Copy .env.example to .env and set owner number. Optional PAIR_NUMBER for pairing; otherwise scan QR. Upload your MP4 files as media/menu.mp4 and media/alive.mp4. yt-dlp and FFmpeg must be installed by the host for downloads. Private mode by default. Never commit session or .env. Group commands require bot admin permissions. Filesystem stats may reflect host rather than panel quota. Unofficial WhatsApp library; account restrictions possible.
