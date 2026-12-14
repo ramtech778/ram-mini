@@ -48,7 +48,8 @@ function capacity() {
     if (Number.isFinite(read("max")))
       available = Math.min(available, read("max") - read("current"));
   } catch {}
-  return available > 256 * MiB && free() > 256 * MiB + 3 * limit;
+  const light = process.env.LIGHT_MODE === "true";
+  return available > (light ? 48 : 256) * MiB && free() > (light ? 64 : 256) * MiB + 3 * limit;
 }
 let tail = Promise.resolve(),
   count = 0;
@@ -223,6 +224,7 @@ export async function download(cmd, arg, dir, reply, send) {
       " • Only save authorized content.",
   );
   try {
+    if (process.env.LIGHT_MODE === "true") throw Error("API mode");
     if (doc) name = await mediafire(url, file);
     else
       await run(
@@ -264,34 +266,28 @@ export async function download(cmd, arg, dir, reply, send) {
       );
     if (!fs.statSync(file).size) throw Error("Missing output");
   } catch (error) {
-    const api = process.env.DOWNLOAD_API;
-    if (!api || new URL(api).protocol !== "https:") throw error;
-    await reply("↻ Retrying with backup provider…");
-    fs.rmSync(file, { force: true });
-    const r = await get(api, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(process.env.DOWNLOAD_KEY
-          ? { authorization: "Bearer " + process.env.DOWNLOAD_KEY }
-          : {}),
-      },
-      body: JSON.stringify({
-        url,
-        query: url ? undefined : arg,
-        format,
-        maxBytes: limit,
-      }),
-    });
-    if (
-      !r.headers
-        .get("content-type")
-        ?.startsWith(
-          doc ? "application/octet-stream" : audio ? "audio/mpeg" : "video/mp4",
-        )
-    )
-      throw Error("Unexpected format");
-    await streamTo(r.body, file);
+    const providers = [[process.env.DOWNLOAD_API, process.env.DOWNLOAD_KEY], [process.env.BACKUP_DOWNLOAD_API, process.env.BACKUP_DOWNLOAD_KEY]];
+    let done = false;
+    for (const [api, key] of providers) {
+      if (!api) continue;
+      try {
+        if (new URL(api).protocol !== "https:") continue;
+        fs.rmSync(file, { force: true });
+        const r = await get(api, {
+          method: "POST",
+          headers: {"content-type":"application/json", ...(key ? {authorization:"Bearer " + key} : {})},
+          body: JSON.stringify({url, query: url ? undefined : arg, format, maxBytes: limit}),
+        });
+        if (!r.headers.get("content-type")?.startsWith(doc ? "application/octet-stream" : audio ? "audio/mpeg" : "video/mp4")) {
+          await r.body?.cancel();
+          throw Error("Unexpected format");
+        }
+        await streamTo(r.body, file);
+        done = true;
+        break;
+      } catch { fs.rmSync(file, { force: true }); }
+    }
+    if (!done) return reply("Download provider unavailable. Check API configuration.");
   }
   const size = fs.statSync(file).size;
   if (size > limit) return reply("⚠ File exceeds the configured upload limit.");
