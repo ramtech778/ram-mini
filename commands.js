@@ -34,7 +34,7 @@ const brand = "𝗦𝗮𝗻𝗷𝗼𝘆 𝗧𝗲𝗰𝗵𝗫 ⚡";
 const groups = {
   "◈ System": "menu help alive ping uptime runtime system",
   "♫ Music & video":
-    "play song lyrics video ytmp3 ytmp4 ig fb tiktok twitter mediafire",
+    "play song lyrics video searchvideo ytmp3 ytmp4 ig fb tiktok twitter mediafire",
   "🎬 Movies & Anime": "movie tv anime animemovie episode",
   "⌕ Tools":
     "ytsearch google github weather translate qr shorturl sticker toimg tomp3",
@@ -286,6 +286,10 @@ export async function handle(s, m) {
       );
     }
     if (["movie","tv","anime","animemovie","episode"].includes(cmd)) return await movieCommand(cmd,arg,reply,send);
+    if (cmd === "searchvideo") {
+      if (!arg.trim()) return await reply("Usage: " + cfg.prefix + "searchvideo TITLE");
+      return await queue(sender, reply, (dir) => download("video", arg, dir, reply, send));
+    }
     if (downloads.includes(cmd) && cmd !== "lyrics")
       return await queue(sender, reply, (dir) =>
         download(cmd, arg, dir, reply, send),
