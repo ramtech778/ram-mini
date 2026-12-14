@@ -4,7 +4,7 @@
 
 This is an unofficial WhatsApp client. Linking a personal account can lead to account restrictions. Only save media you own or have permission to download. The bot cannot verify licensing. Keep private mode enabled unless you trust the people who can send it messages.
 
-## NobleHost JavaScript panel
+## Pterodactyl and NobleHost JavaScript panels
 
 1. Select Node.js 22, 4096 MB RAM, 100% CPU and 25 GB storage. Deploy the root of `ramtech778/ram-mini` from `main` with persistent storage. Run **one instance**. No inbound port is needed.
 2. Set install command `npm ci`. Set startup file `start.js` or startup command `npm start`. If only a shell command is available use `node start.js` after installation. Use a restart delay for panel crash recovery. Avoid endless restarts on exit code 2.
@@ -18,7 +18,7 @@ For a local setup run `npm ci`, optionally copy `.env.example` to `.env`, then r
 ## Commands
 
 - `.menu` / `.help`, `.alive`, `.system`, `.uptime` / `.runtime`, `.ping`. Ping measures WhatsApp send latency. CPU is sampled process usage. Filesystem and RAM readings can differ from panel quotas.
-- `.play`, `.song` and `.video` accept a title or link. `.movie` searches YouTube for a title or downloads a permitted link. `.lyrics` searches LRCLIB by title and artist. Use `.ytmp3`, `.ytmp4`, `.ig`, `.fb`, `.twitter`, `.tiktok` or `.mediafire` with a link. Incoming eligible messages containing supported links start downloads automatically. MediaFire public /file/ links send the original as a document.
+- `.play`, `.song` and `.video` accept a title or link. `.searchvideo` searches YouTube for a title or downloads a permitted link. `.lyrics` searches LRCLIB by title and artist. Use `.ytmp3`, `.ytmp4`, `.ig`, `.fb`, `.twitter`, `.tiktok` or `.mediafire` with a link. Incoming eligible messages containing supported links start downloads automatically. MediaFire public /file/ links send the original as a document.
 - `.google`, `.github`, `.ytsearch`, `.weather`, `.qr`, `.shorturl`, `.translate en Bengali-text`. Reply to media with `.sticker`, `.toimg` or `.tomp3` (20 MiB input).
 - Both owner and bot must be group admins for `.add 14155552671`, `.kick`, `.promote`, `.demote`, `.group open|close`, `.tagall` and `.hidetag`. Mention or reply to a member for role changes and removal.
 - Owner toggles take `on` or `off` and apply globally. Use `.welcome`, `.goodbye`, `.autoreact`, `.autotyping`, `.autostatus`, `.autoread`, `.antilink` (WhatsApp invites) and `.antispam` (over six messages in ten seconds). Moderation requires bot admin rights and exempts owners and admins.
@@ -32,3 +32,59 @@ One media job runs at a time, up to ten total including waiting jobs and one per
 Optional fallback sends an HTTPS POST to `DOWNLOAD_API` with JSON fields `url` or `query`, `format` (mp3, mp4 or file) and `maxBytes`. Set `DOWNLOAD_KEY` for bearer authentication. The provider must return raw audio/mpeg, video/mp4 or application/octet-stream bytes without redirects. Use a trusted provider only. Commands can send links, searches and text to external services.
 
 Tests use simulated WhatsApp messages and HTTP responses. The two local media tests skip when tools are absent. Verify pairing, reconnection, actual videos, group permissions and each provider with authorized samples on the host before enabling public mode.
+
+## Cinema and anime
+
+| Command | Example |
+| --- | --- |
+| Movie | `.movie The Morning Alarm` |
+| TV | `.tv Series Name \| 1 \| 2` |
+| TV by TMDB ID | `.episode 123 1 2` |
+| Anime | `.anime Anime Name \| 2` |
+| Anime film | `.animemovie Anime Movie Name` |
+
+The cinema commands are public even in private mode. Set `MOVIES_PUBLIC=false` to follow the normal bot mode. Movie access does not grant any administrative permissions. There is no extra daily quota. The shared download queue still applies.
+
+**Pterodactyl** — Use a Node 22 egg with persistent storage and FFmpeg on PATH. Run `npm ci` in the project root, then use `node start.js` as the startup command or `start.js` as the main file. Use the panel's private variables or a protected `.env` file. Run `npm run check` and `npm test`. The Python adapter is optional. The built-in public-domain files and other direct sources work without Python.
+
+Two Library of Congress editions with the Public Domain Mark are bundled as verified catalog entries. Try `.movie The Morning Alarm` (1896) or `.movie Newark Athlete No. 1` (1891). Both use the [Internet Archive](https://archive.org/) and need outbound HTTPS. No files are stored permanently.
+
+Set `TMDB_TOKEN` to a TMDB API read access token for other movie and TV searches. AniList uses its public GraphQL endpoint. When no approved download works, the bot checks TMDB watch-provider listings for `WATCH_REGION` (two-letter country code, default IN), or checks streaming links returned by AniList. TV results describe the season. Access, payment and local availability depend on the service. Unreachable links are omitted. TMDB data is used without endorsement or certification by TMDB. Watch-provider availability is supplied by JustWatch.
+
+### Approved providers
+
+[Movie Box at 51b8e46](https://github.com/parthmax2/movie-box/tree/51b8e4648cca6d7a3e4da25d93ebacbb9d028f82) is an unofficial Python client. Its file metadata does not establish rights. Its [disclaimer](https://github.com/parthmax2/movie-box/blob/51b8e4648cca6d7a3e4da25d93ebacbb9d028f82/DISCLAIMER.md) assigns that responsibility to the operator. Enable a source only after checking both download and redistribution rights for the exact edition, territory and audience.
+
+For Movie Box, install Python 3.10+ and the inspected revision in a virtual environment on a panel that allows Python and Git.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install 'git+https://github.com/parthmax2/movie-box.git@51b8e4648cca6d7a3e4da25d93ebacbb9d028f82'
+```
+
+Set `MOVIEBOX_PYTHON=.venv/bin/python` and `MOVIEBOX_ENABLED=true`. Set `ENABLE_AUTHORIZED_MEDIA=true` for operator-approved sources. Store permissions in the ignored `movie-rights.json` or point `MOVIE_RIGHTS_FILE` to a private file outside the checkout. Keep secrets out of URLs shared publicly.
+
+The following template uses placeholders. Replace every value with verified records from the rights holder. Omit unused fields.
+
+```json
+{
+  "movie:TMDB_ID": {
+    "authorized": true,
+    "rights": "Permission reference and scope",
+    "expires": "2030-01-01T00:00:00Z",
+    "subject": "MOVIE_BOX_SUBJECT_ID",
+    "files": [
+      {"id":"FILE_ID","host":"APPROVED_CDN_HOST","bytes":12345,"sha256":"EXPECTED_SHA256"}
+    ],
+    "alternatives": [
+      {"url":"PUBLIC_HTTPS_MP4_URL","height":720,"bytes":12345,"sha256":"EXPECTED_SHA256","public":true}
+    ],
+    "provider": {"height":720,"bytes":12345,"sha256":"EXPECTED_SHA256","public":false}
+  }
+}
+```
+
+- Keys use `movie:TMDB_ID`, `tv:TMDB_ID:SEASON:EPISODE`, `anime:ANILIST_ID:EPISODE`, `anime:ANILIST_ID` for films or `archive:ARCHIVE_IDENTIFIER` for the two built-in editions. Each episode requires its own approval. Hashes are lowercase hexadecimal. Use trusted original files and `sha256sum` to check them.
+- Movie Box runs first for approved subjects with pinned file IDs, hosts, sizes and hashes. Missing dependencies, restrictions, timeouts, mismatches and incomplete files trigger fallback. The existing `MEDIA_PROVIDER_URL` setting supplies the base for `/embed/download/{kind}/{id}/…` when the entry includes `provider`. It must return a direct MP4 matching the recorded size and digest. HTML embeds and unverified default domains are excluded.
+- Within a provider, the bot prefers the highest resolution that fits `MAX_FILE_MB`. It checks transfer size, SHA-256 and FFmpeg video packet parsing before delivery. Each failed transfer gets one retry with a fresh file. `DOWNLOAD_TIMEOUT_MS` applies to each transfer. Only fallback URLs explicitly marked public and free of query strings and fragments are shared. Signed URLs stay private. Oversized public files require enough temporary space for verification and are delivered by link only.
+- Confirm the exact ID before adding a title. Title searches can return similarly named releases. On a blocked metadata endpoint, use the numeric ID for an already approved entry. Retain the catalog and virtual environment across redeployments.

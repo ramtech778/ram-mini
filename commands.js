@@ -9,7 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import pino from "pino";
 import { queue, download, detect, streamTo, run } from "./download.js";
-import { movieCommand } from "./movies.js";
+import { movieCommand, movieCommands } from "./movies.js";
 const log = pino({ level: "silent" });
 export function phone(value = "") {
   const n = value.trim().replace(/^\+/, "");
@@ -52,15 +52,25 @@ export function menu() {
   return [
     "*RAM MINI BOT*",
     brand,
-    ...Object.entries(groups).map(
-      ([title, list]) =>
-        "*" +
-        title +
-        "*\n" +
-        list
-          .split(" ")
-          .map((s) => cfg.prefix + s)
-          .join("  "),
+    ...Object.entries(groups).map(([title, list]) =>
+      title.startsWith("🎬")
+        ? [
+            "*🎬 Cinema & Anime*",
+            ...[
+              "movie Title",
+              "tv Series | Season | Episode",
+              "anime Title | Episode",
+              "animemovie Title",
+              "episode TMDB_ID Season Episode",
+            ].map((line) => cfg.prefix + line),
+          ].join("\n")
+        : "*" +
+          title +
+          "*\n" +
+          list
+            .split(" ")
+            .map((s) => cfg.prefix + s)
+            .join("  "),
     ),
     "*⚠ 18+ AGE NOTICE*",
     "Adult commands are visible in the menu for transparency, but are never automatic. Adults only; private chat only; no explicit content in groups.",
@@ -201,7 +211,17 @@ export async function handle(s, m) {
       }
     }
   }
-  if (cfg.mode !== "public" && !owner) return;
+  const isMovie =
+    body.startsWith(cfg.prefix) &&
+    movieCommands.includes(
+      body.slice(cfg.prefix.length).trim().split(/\s+/)[0].toLowerCase(),
+    );
+  if (
+    cfg.mode !== "public" &&
+    !owner &&
+    !(isMovie && process.env.MOVIES_PUBLIC !== "false")
+  )
+    return;
   if (cfg.autoread && !key.fromMe) await s.readMessages([key]).catch(() => {});
   const explicit = body.startsWith(cfg.prefix);
   const auto = !explicit && !key.fromMe && detect(body);
@@ -278,27 +298,40 @@ export async function handle(s, m) {
     }
     if (cmd === "adultgroup") {
       if (!["on", "off"].includes(arg))
-        return await reply("⚠ Use .adultgroup on or .adultgroup off. This is an owner-only explicit opt-in.");
+        return await reply(
+          "⚠ Use .adultgroup on or .adultgroup off. This is an owner-only explicit opt-in.",
+        );
       cfg.adultGroups = arg === "on";
       save();
-      return await reply("✓ Adult group use · " + (cfg.adultGroups ? "on" : "off"));
+      return await reply(
+        "✓ Adult group use · " + (cfg.adultGroups ? "on" : "off"),
+      );
     }
     if (["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd)) {
-      const groupsAllowed = cfg.adultGroups ?? process.env.ADULT_DOWNLOADS_ALLOW_GROUPS === "true";
+      const groupsAllowed =
+        cfg.adultGroups ?? process.env.ADULT_DOWNLOADS_ALLOW_GROUPS === "true";
       if (group && !groupsAllowed)
         return await reply("⚠ 18+ commands are private-chat only by default.");
       if (!owner && process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS !== "true")
-        return await reply("⚠ Adult commands are owner-only unless explicitly enabled.");
+        return await reply(
+          "⚠ Adult commands are owner-only unless explicitly enabled.",
+        );
       if (process.env.ADULT_DOWNLOADS_ENABLED !== "true")
-        return await reply("⚠ Adult downloader is disabled. Set ADULT_DOWNLOADS_ENABLED=true after configuring an authorized provider.");
+        return await reply(
+          "⚠ Adult downloader is disabled. Set ADULT_DOWNLOADS_ENABLED=true after configuring an authorized provider.",
+        );
       return await queue(sender, reply, (dir) =>
         download(cmd, arg, dir, reply, send),
       );
     }
-    if (["movie","tv","anime","animemovie","episode"].includes(cmd)) return await movieCommand(cmd,arg,reply,send);
+    if (movieCommands.includes(cmd))
+      return await movieCommand(cmd, arg, reply, send, sender);
     if (cmd === "searchvideo") {
-      if (!arg.trim()) return await reply("Usage: " + cfg.prefix + "searchvideo TITLE");
-      return await queue(sender, reply, (dir) => download("video", arg, dir, reply, send));
+      if (!arg.trim())
+        return await reply("Usage: " + cfg.prefix + "searchvideo TITLE");
+      return await queue(sender, reply, (dir) =>
+        download("video", arg, dir, reply, send),
+      );
     }
     if (downloads.includes(cmd) && cmd !== "lyrics")
       return await queue(sender, reply, (dir) =>

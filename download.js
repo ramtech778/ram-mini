@@ -31,8 +31,8 @@ export function detect(body) {
     .find(Boolean);
 }
 const MiB = 1048576;
-const limit = Number(process.env.MAX_FILE_MB || 64) * MiB;
-const timeout = Number(process.env.DOWNLOAD_TIMEOUT_MS || 1800000);
+export const limit = Number(process.env.MAX_FILE_MB || 64) * MiB;
+export const timeout = Number(process.env.DOWNLOAD_TIMEOUT_MS || 1800000);
 if (
   !Number.isSafeInteger(limit) ||
   limit <= 0 ||
@@ -91,7 +91,7 @@ export async function streamTo(stream, file, max = limit) {
   );
   if (!size) throw Error("Empty download");
 }
-export function run(tool, args, dir) {
+export function run(tool, args, dir, diskBudget = 3 * limit) {
   return new Promise((resolve, reject) => {
     const child = spawn(tool, args, {
       stdio: "ignore",
@@ -115,7 +115,7 @@ export function run(tool, args, dir) {
         const size = fs
           .readdirSync(dir)
           .reduce((n, f) => n + fs.statSync(dir + "/" + f).size, 0);
-        if (size > 3 * limit || free() < 128 * MiB) stop();
+        if (size > diskBudget || free() < 128 * MiB) stop();
       } catch {}
     }, 1000);
     child.once("error", reject);

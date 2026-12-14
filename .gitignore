@@ -11,3 +11,6 @@ session*/
 .cache/
 .work/
 .venv/
+movie-rights.json
+__pycache__/
+*.pyc

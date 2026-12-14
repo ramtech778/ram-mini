@@ -145,9 +145,11 @@ test("Adult delivery remains blocked in groups", async () => {
     assert.match(result.text, /private-chat only/);
   } finally {
     cfg.mode = previousMode;
-    if (previousEnabled === undefined) delete process.env.ADULT_DOWNLOADS_ENABLED;
+    if (previousEnabled === undefined)
+      delete process.env.ADULT_DOWNLOADS_ENABLED;
     else process.env.ADULT_DOWNLOADS_ENABLED = previousEnabled;
-    if (previousUsers === undefined) delete process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS;
+    if (previousUsers === undefined)
+      delete process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS;
     else process.env.ADULT_DOWNLOADS_ALLOW_OTHER_USERS = previousUsers;
   }
 });
@@ -230,7 +232,9 @@ test("Adult downloader accepts the xnxx_downlode_api alias", async (t) => {
   t.mock.method(global, "fetch", async (url, opt) => {
     assert.equal(url, process.env.xnxx_downlode_api);
     assert.equal(JSON.parse(opt.body).format, "mp4");
-    return new Response("adult-fixture", { headers: { "Content-Type": "video/mp4" } });
+    return new Response("adult-fixture", {
+      headers: { "Content-Type": "video/mp4" },
+    });
   });
   try {
     await queue(
@@ -242,7 +246,11 @@ test("Adult downloader accepts the xnxx_downlode_api alias", async (t) => {
           "authorized sample",
           dir,
           async () => {},
-          async (data) => assert.equal(fs.readFileSync(data.video.url, "utf8"), "adult-fixture"),
+          async (data) =>
+            assert.equal(
+              fs.readFileSync(data.video.url, "utf8"),
+              "adult-fixture",
+            ),
         ),
     );
     assert.equal(fetch.mock.callCount(), 1);
@@ -413,3 +421,283 @@ test(
     assert.ok(fs.statSync("result.mp3").size > 100);
   },
 );
+
+import { createHash } from "node:crypto";
+import { deliver, rights } from "./cinema.js";
+import { movieCommand } from "./movies.js";
+function cinemaEnv(t, values) {
+  for (const [key, val] of Object.entries(values)) {
+    const previous = process.env[key];
+    process.env[key] = val;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+}
+function fixture() {
+  const r = spawnSync("ffmpeg", [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=size=128x96:duration=0.4",
+    "-movflags",
+    "frag_keyframe+empty_moov",
+    "-f",
+    "mp4",
+    "pipe:1",
+  ]);
+  assert.equal(r.status, 0);
+  const data = r.stdout;
+  return {
+    data,
+    pin: {
+      bytes: data.length,
+      height: 96,
+      sha256: createHash("sha256").update(data).digest("hex"),
+    },
+  };
+}
+const needsFFmpeg = { skip: spawnSync("ffmpeg", ["-version"]).status !== 0 };
+test("movie commands are public without enabling other private commands", async (t) => {
+  cinemaEnv(t, { MOVIES_PUBLIC: "true" });
+  const before = cfg.mode;
+  cfg.mode = "private";
+  try {
+    for (const c of ["movie", "tv", "anime", "animemovie", "episode"])
+      assert.match((await ask("." + c, false)).text, /Use .movie/);
+    const n = sent.length;
+    await ask(".system", false);
+    assert.equal(sent.length, n);
+  } finally {
+    cfg.mode = before;
+  }
+});
+test(
+  "approved primary picks best fitting quality and retries incomplete body",
+  needsFFmpeg,
+  async (t) => {
+    const { data, pin } = fixture();
+    const files = [
+      { ...pin, id: "a", url: "https://primary.invalid/file", height: 720 },
+      { ...pin, id: "b", url: "https://primary.invalid/small", height: 360 },
+      {
+        ...pin,
+        id: "c",
+        url: "https://primary.invalid/huge",
+        height: 1080,
+        bytes: 9999999999,
+      },
+    ];
+    fs.writeFileSync(
+      "resolver",
+      "#!/bin/sh\necho '" + JSON.stringify(files) + "'\n",
+      { mode: 0o700 },
+    );
+    cinemaEnv(t, {
+      MOVIEBOX_ENABLED: "true",
+      MOVIEBOX_PYTHON: root + "/resolver",
+    });
+    let hits = 0,
+      uploads = 0;
+    t.mock.method(global, "fetch", async (u) => {
+      assert.equal(u.href, files[0].url);
+      return new Response(++hits === 1 ? data.subarray(0, 100) : data, {
+        headers: { "content-type": "video/mp4" },
+      });
+    });
+    await deliver({
+      entry: {
+        subject: "100",
+        files: files.map((f) => ({ ...f, host: "primary.invalid" })),
+      },
+      title: "Sample",
+      sender: "p",
+      reply: async () => {},
+      send: async (d) => {
+        assert.deepEqual(fs.readFileSync(d.document.url), data);
+        uploads++;
+      },
+      stream: () => assert.fail(),
+    });
+    assert.equal(hits, 2);
+    assert.equal(uploads, 1);
+    assert.deepEqual(fs.readdirSync(".work"), []);
+  },
+);
+test(
+  "unavailable Movie Box automatically returns only fully verified fallback URL",
+  needsFFmpeg,
+  async (t) => {
+    cinemaEnv(t, {
+      MOVIEBOX_ENABLED: "true",
+      MOVIEBOX_PYTHON: root + "/missing",
+    });
+    const { data, pin } = fixture();
+    const url = "https://archive.invalid/sample.mp4";
+    const replies = [];
+    t.mock.method(
+      global,
+      "fetch",
+      async () =>
+        new Response(data, { headers: { "content-type": "video/mp4" } }),
+    );
+    await deliver({
+      entry: {
+        subject: "100",
+        files: [{ id: "missing" }],
+        alternatives: [{ ...pin, url, public: true }],
+      },
+      title: "Sample",
+      sender: "f",
+      reply: async (x) => replies.push(x),
+      send: async () => {},
+      stream: () => assert.fail(),
+    });
+    assert.ok(replies.some((m) => m.includes("Movie Box")));
+    assert.ok(replies.at(-1).includes(url));
+    assert.deepEqual(fs.readdirSync(".work"), []);
+  },
+);
+test(
+  "HTML, 404, truncated, wrong digest and malformed MP4 are never shared",
+  needsFFmpeg,
+  async (t) => {
+    const { data, pin } = fixture();
+    const invalid = Buffer.alloc(data.length);
+    const variants = ["html", "404", "short", "digest", "malformed"].map(
+      (name) => ({
+        ...pin,
+        url: "https://bad.invalid/" + name,
+        public: true,
+        ...(name === "malformed"
+          ? { sha256: createHash("sha256").update(invalid).digest("hex") }
+          : {}),
+      }),
+    );
+    t.mock.method(
+      global,
+      "fetch",
+      async (u) =>
+        new Response(u.pathname === "/short" ? data.subarray(0, 20) : invalid, {
+          status: u.pathname === "/404" ? 404 : 200,
+          headers: {
+            "content-type": u.pathname === "/html" ? "text/html" : "video/mp4",
+          },
+        }),
+    );
+    let fallback = 0,
+      uploads = 0;
+    await deliver({
+      entry: { alternatives: variants },
+      title: "Sample",
+      sender: "bad",
+      reply: async (x) => assert.ok(!x.includes("https:")),
+      send: async () => uploads++,
+      stream: async () => fallback++,
+    });
+    assert.equal(fallback, 1);
+    assert.equal(uploads, 0);
+    assert.deepEqual(fs.readdirSync(".work"), []);
+  },
+);
+test("TMDB series and episode use season availability, omitting a broken watch URL", async (t) => {
+  cinemaEnv(t, {
+    TMDB_TOKEN: "fixture",
+    WATCH_REGION: "IN",
+    ENABLE_AUTHORIZED_MEDIA: "false",
+  });
+  const replies = [];
+  t.mock.method(global, "fetch", async (u) => {
+    if (String(u).includes("www.themoviedb.org"))
+      return new Response("", { status: 404 });
+    if (String(u).endsWith("/season/2/watch/providers"))
+      return Response.json({
+        results: {
+          IN: {
+            link: "https://www.themoviedb.org/missing",
+            flatrate: [{ provider_name: "Example Service" }],
+          },
+        },
+      });
+    return Response.json({ id: 123, name: "Title" });
+  });
+  for (const [cmd, arg] of [
+    ["tv", "123 | 2 | 3"],
+    ["episode", "123 2 3"],
+  ]) {
+    await movieCommand(
+      cmd,
+      arg,
+      async (x) => replies.push(x),
+      async () => {},
+      "user",
+    );
+    assert.match(replies.at(-1), /Example Service/);
+    assert.doesNotMatch(replies.at(-1), /https/);
+  }
+});
+test("AniList streaming links are checked and episode bounds enforced", async (t) => {
+  cinemaEnv(t, { ENABLE_AUTHORIZED_MEDIA: "false" });
+  const replies = [];
+  t.mock.method(global, "fetch", async (u) =>
+    String(u).includes("graphql")
+      ? Response.json({
+          data: {
+            Media: {
+              id: 9,
+              title: { english: "Test" },
+              episodes: 4,
+              externalLinks: [
+                {
+                  type: "STREAMING",
+                  url: "https://www.crunchyroll.com/test",
+                  site: "Crunchyroll",
+                },
+              ],
+            },
+          },
+        })
+      : new Response("ok", { headers: { "content-type": "text/html" } }),
+  );
+  for (const [cmd, arg] of [
+    ["anime", "Test | 2"],
+    ["animemovie", "Test"],
+  ]) {
+    await movieCommand(
+      cmd,
+      arg,
+      async (x) => replies.push(x),
+      async () => {},
+      "user",
+    );
+    assert.match(replies.at(-1), /Crunchyroll/);
+  }
+  await movieCommand(
+    "anime",
+    "Test | 5",
+    async (x) => replies.push(x),
+    async () => {},
+    "user",
+  );
+  assert.match(replies.at(-1), /exceeds/);
+});
+test("rights are per edition and expired entries fail closed", (t) => {
+  cinemaEnv(t, {
+    ENABLE_AUTHORIZED_MEDIA: "true",
+    MOVIE_RIGHTS_FILE: "rights.json",
+  });
+  const entry = { authorized: true, rights: "Test permission" };
+  fs.writeFileSync(
+    "rights.json",
+    JSON.stringify({
+      "tv:1:1:2": entry,
+      "movie:1": { ...entry, expires: "2020-01-01" },
+    }),
+  );
+  assert.deepEqual(rights("tv:1:1:2"), entry);
+  assert.deepEqual(rights("tv:1:1:3"), {});
+  assert.deepEqual(rights("movie:1"), {});
+});
