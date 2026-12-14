@@ -3,7 +3,8 @@ import os from "node:os";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
-import { free } from "./check.js";
+import { getVideoMetadata } from "@whiskeysockets/baileys";
+import { free, lightMode } from "./check.js";
 
 const sites =
   "youtube.com youtu.be instagram.com facebook.com fb.watch tiktok.com twitter.com x.com mediafire.com".split(
@@ -31,7 +32,8 @@ export function detect(body) {
     .find(Boolean);
 }
 const MiB = 1048576;
-export const limit = Number(process.env.MAX_FILE_MB || 64) * MiB;
+export const limit =
+  Number(process.env.MAX_FILE_MB || (lightMode() ? 32 : 64)) * MiB;
 export const timeout = Number(process.env.DOWNLOAD_TIMEOUT_MS || 1800000);
 if (
   !Number.isSafeInteger(limit) ||
@@ -48,14 +50,17 @@ function capacity() {
     if (Number.isFinite(read("max")))
       available = Math.min(available, read("max") - read("current"));
   } catch {}
-  const light = process.env.LIGHT_MODE === "true";
-  return available > (light ? 48 : 256) * MiB && free() > (light ? 64 : 256) * MiB + 3 * limit;
+  const light = lightMode();
+  return (
+    available > (light ? 48 : 256) * MiB &&
+    free() > (light ? 64 : 256) * MiB + 3 * limit
+  );
 }
 let tail = Promise.resolve(),
   count = 0;
 const pending = new Set();
 export async function queue(key, reply, job) {
-  if (count >= 10 || pending.has(key))
+  if (count >= (lightMode() ? 3 : 10) || pending.has(key))
     return reply("⚠ Queue full or request already pending.");
   pending.add(key);
   const position = ++count;
@@ -91,6 +96,7 @@ export async function streamTo(stream, file, max = limit) {
     fs.createWriteStream(file, { flags: "wx", mode: 0o600 }),
   );
   if (!size) throw Error("Empty download");
+  return size;
 }
 export function run(tool, args, dir, diskBudget = 3 * limit) {
   return new Promise((resolve, reject) => {
@@ -133,7 +139,7 @@ async function get(url, options = {}) {
     signal: AbortSignal.timeout(timeout),
     ...options,
   });
-  if (!r.ok || Number(r.headers.get("content-length")) > limit) {
+  if (r.status !== 200 || Number(r.headers.get("content-length")) > limit) {
     await r.body?.cancel();
     throw Error("Provider unavailable");
   }
@@ -169,40 +175,24 @@ async function mediafire(input, file) {
       .slice(-120) || "file"
   );
 }
-async function knightDownload(url, arg, audio, doc) {
-  if (doc || (!url && !audio)) throw Error("KnightBot route unavailable");
-  const key = process.env.KNIGHTBOT_API_KEY;
-  if (!key) throw Error("KnightBot key missing");
-  const youtube = url && /(^|\.)(youtube\.com|youtu\.be)$/.test(new URL(url).hostname);
-  const route = !url ? "/api/ytmp3" : youtube ? (audio ? "/api/download/ytaudio" : "/api/download/ytmp4") : "/api/download";
-  const endpoint = new URL(route, "https://knightbotapi.stream");
-  if (url) endpoint.searchParams.set("url", url);
-  else endpoint.searchParams.set("query", arg);
-  if (youtube) endpoint.searchParams.set("format", audio ? "128kbps" : "480p");
-  else if (url) endpoint.searchParams.set("type", audio ? "mp3" : "mp4");
-  const r = await get(endpoint, {headers: {"X-API-Key": key}});
-  let json = "";
-  for await (const chunk of r.body) {
-    json += Buffer.from(chunk).toString();
-    if (json.length > 262144) throw Error("Oversized API response");
-  }
-  const data = JSON.parse(json);
-  if (data.success !== true || typeof data.result?.download !== "string") throw Error("Invalid KnightBot response");
-  const media = new URL(data.result.download);
-  if (media.origin !== endpoint.origin || media.username || media.password) throw Error("Untrusted media URL");
-  return get(media);
-}
 export async function download(cmd, arg, dir, reply, send) {
   const adult = ["xnxx", "xvideo", "jilhub", "anyxxx"].includes(cmd);
   if (adult) {
     if (!arg) return reply("⚠ Send a search name or a direct HTTPS URL.");
     const api = process.env.DOWNLOAD_API || process.env.xnxx_downlode_api;
     if (!api || new URL(api).protocol !== "https:")
-      return reply("⚠ Configure DOWNLOAD_API or xnxx_downlode_api with an authorized HTTPS provider.");
+      return reply(
+        "⚠ Configure DOWNLOAD_API or xnxx_downlode_api with an authorized HTTPS provider.",
+      );
     let url;
     try {
       const candidate = new URL(arg);
-      if (candidate.protocol !== "https:" || candidate.username || candidate.password || candidate.port)
+      if (
+        candidate.protocol !== "https:" ||
+        candidate.username ||
+        candidate.password ||
+        candidate.port
+      )
         throw Error();
       url = candidate.href;
     } catch {
@@ -218,7 +208,12 @@ export async function download(cmd, arg, dir, reply, send) {
           ? { authorization: "Bearer " + process.env.DOWNLOAD_KEY }
           : {}),
       },
-      body: JSON.stringify({ url, query: url ? undefined : arg, format: "mp4", maxBytes: limit }),
+      body: JSON.stringify({
+        url,
+        query: url ? undefined : arg,
+        format: "mp4",
+        maxBytes: limit,
+      }),
     });
     if (!r.headers.get("content-type")?.startsWith("video/mp4"))
       throw Error("Unexpected adult provider format");
@@ -246,83 +241,70 @@ export async function download(cmd, arg, dir, reply, send) {
       format.toUpperCase() +
       " • Only save authorized content.",
   );
-  try {
-    if (process.env.LIGHT_MODE === "true") throw Error("API mode");
-    if (doc) name = await mediafire(url, file);
-    else
-      await run(
-        "yt-dlp",
-        [
-          "--ignore-config",
-          "--no-cache-dir",
-          "--format-sort",
-          "filesize:" + limit,
-          "--postprocessor-args",
-          "ffmpeg:-threads 1",
-          "--no-playlist",
-          "--max-filesize",
-          String(limit),
-          "--retries",
-          "2",
-          "--fragment-retries",
-          "2",
-          "--socket-timeout",
-          "25",
-          "--js-runtimes",
-          "node",
-          "-o",
-          dir + "/media.%(ext)s",
-          ...(audio
-            ? ["-f", "ba/b", "-x", "--audio-format", "mp3"]
-            : [
-                "-f",
-                "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
-                "--merge-output-format",
-                "mp4",
-                "--recode-video",
-                "mp4",
-              ]),
-          "--",
-          url || "ytsearch1:" + arg,
-        ],
-        dir,
+  let local = false;
+  if (!lightMode())
+    try {
+      if (doc) name = await mediafire(url, file);
+      else
+        await run(
+          "yt-dlp",
+          [
+            "--ignore-config",
+            "--no-cache-dir",
+            "--format-sort",
+            "filesize:" + limit,
+            "--postprocessor-args",
+            "ffmpeg:-threads 1",
+            "--no-playlist",
+            "--max-filesize",
+            String(limit),
+            "--retries",
+            "2",
+            "--fragment-retries",
+            "2",
+            "--socket-timeout",
+            "25",
+            "--js-runtimes",
+            "node",
+            "-o",
+            dir + "/media.%(ext)s",
+            ...(audio
+              ? ["-f", "ba/b", "-x", "--audio-format", "mp3"]
+              : [
+                  "-f",
+                  "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+                  "--merge-output-format",
+                  "mp4",
+                  "--recode-video",
+                  "mp4",
+                ]),
+            "--",
+            url || "ytsearch1:" + arg,
+          ],
+          dir,
+        );
+      if (!fs.statSync(file).size) throw Error("Missing output");
+      local = true;
+    } catch {
+      // Fall through to the configured providers after a local failure.
+    }
+  if (!local) {
+    const result = await fromProviders(
+      {
+        url,
+        query: url ? undefined : arg,
+        format,
+        quality: "auto",
+        maxBytes: limit,
+      },
+      file,
+      reply,
+    );
+    if (!result)
+      return reply(
+        "⚠ Download unavailable. Check provider configuration or try later.",
       );
-    if (!fs.statSync(file).size) throw Error("Missing output");
-  } catch (error) {
-    const providers = [[process.env.DOWNLOAD_API, process.env.DOWNLOAD_KEY], [process.env.BACKUP_DOWNLOAD_API, process.env.BACKUP_DOWNLOAD_KEY]];
-    let done = false;
-    for (const [api, key] of providers) {
-      if (!api) continue;
-      try {
-        if (new URL(api).protocol !== "https:") continue;
-        fs.rmSync(file, { force: true });
-        const r = await get(api, {
-          method: "POST",
-          headers: {"content-type":"application/json", ...(key ? {authorization:"Bearer " + key} : {})},
-          body: JSON.stringify({url, query: url ? undefined : arg, format, maxBytes: limit}),
-        });
-        if (!r.headers.get("content-type")?.startsWith(doc ? "application/octet-stream" : audio ? "audio/mpeg" : "video/mp4")) {
-          await r.body?.cancel();
-          throw Error("Unexpected format");
-        }
-        await streamTo(r.body, file);
-        done = true;
-        break;
-      } catch { fs.rmSync(file, { force: true }); }
-    }
-    if (!done && process.env.KNIGHTBOT_API_KEY) {
-      try {
-        await reply("↻ Trying KnightBot backup…");
-        const r = await knightDownload(url, arg, audio, doc);
-        if (!r.headers.get("content-type")?.startsWith(audio ? "audio/mpeg" : "video/mp4")) {
-          await r.body?.cancel();
-          throw Error("Unexpected media format");
-        }
-        await streamTo(r.body, file);
-        done = true;
-      } catch { fs.rmSync(file, {force:true}); }
-    }
-    if (!done) return reply("Download provider unavailable. Check API configuration.");
+    name = result.name;
   }
   const size = fs.statSync(file).size;
   if (size > limit) return reply("⚠ File exceeds the configured upload limit.");
@@ -338,4 +320,148 @@ export async function download(cmd, arg, dir, reply, send) {
         ? { audio: { url: file }, mimetype: "audio/mpeg" }
         : { video: { url: file }, mimetype: "video/mp4" },
   );
+}
+
+async function verifyMedia(file, format) {
+  if (format === "mp4") {
+    const meta = await getVideoMetadata(file);
+    if (!meta?.width || !meta.height) throw Error("Missing video track");
+  }
+  if (format === "mp3") {
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const header = Buffer.alloc(10);
+      const { bytesRead } = await handle.read(header, 0, 10, 0);
+      if (
+        bytesRead < 10 ||
+        (header.toString("ascii", 0, 3) !== "ID3" &&
+          !(header[0] === 255 && (header[1] & 0xe6) === 0xe2))
+      )
+        throw Error("Invalid audio header");
+    } finally {
+      await handle.close();
+    }
+  }
+}
+
+async function fromProviders(request, file, reply) {
+  const providers = [
+    [process.env.DOWNLOAD_API, process.env.DOWNLOAD_KEY],
+    [process.env.BACKUP_DOWNLOAD_API, process.env.BACKUP_DOWNLOAD_KEY],
+  ];
+  const expected = {
+    file: "application/octet-stream",
+    mp3: "audio/mpeg",
+    mp4: "video/mp4",
+  }[request.format];
+  for (const [index, [api, key]] of providers.entries()) {
+    if (!api) continue;
+    try {
+      const endpoint = new URL(api);
+      if (
+        endpoint.protocol !== "https:" ||
+        endpoint.username ||
+        endpoint.password
+      )
+        continue;
+      if (index) await reply("↻ Trying backup provider…").catch(() => {});
+      fs.rmSync(file, { force: true });
+      const r = await get(endpoint.href, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: expected,
+          "accept-encoding": "identity",
+          ...(key ? { authorization: "Bearer " + key } : {}),
+        },
+        body: JSON.stringify(request),
+      });
+      return await saveResponse(r, file, request.format, expected);
+    } catch {
+      fs.rmSync(file, { force: true });
+      console.warn(
+        index ? "Backup download failed" : "Primary download failed",
+      );
+    }
+  }
+
+  if (
+    process.env.KNIGHTBOT_API_KEY &&
+    request.format !== "file" &&
+    (request.url || request.format === "mp3")
+  ) {
+    try {
+      await reply("↻ Trying KnightBot backup…").catch(() => {});
+      fs.rmSync(file, { force: true });
+      const r = await knightDownload(
+        request.url,
+        request.query,
+        request.format === "mp3",
+        false,
+      );
+      return await saveResponse(r, file, request.format, expected);
+    } catch {
+      fs.rmSync(file, { force: true });
+      console.warn("KnightBot backup failed");
+    }
+  }
+}
+async function saveResponse(r, file, format, expected) {
+  const length = r.headers.get("content-length");
+  const type = r.headers
+    .get("content-type")
+    ?.split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (type !== expected || (length !== null && !/^[1-9]\d*$/.test(length))) {
+    await r.body?.cancel();
+    throw Error("Invalid media response");
+  }
+  const size = await streamTo(r.body, file);
+  if (length !== null && Number(length) !== size)
+    throw Error("Incomplete response");
+  await verifyMedia(file, format);
+  const filename = r.headers
+    .get("content-disposition")
+    ?.match(/filename="?([^";]+)/i)?.[1];
+  return {
+    name:
+      filename
+        ?.replace(/[^a-zA-Z0-9_. -]/g, "_")
+        .replace(/^\.+/, "")
+        .slice(0, 120) || "download",
+  };
+}
+
+async function knightDownload(url, arg, audio, doc) {
+  if (doc || (!url && !audio)) throw Error("KnightBot route unavailable");
+  const key = process.env.KNIGHTBOT_API_KEY;
+  if (!key) throw Error("KnightBot key missing");
+  const youtube =
+    url && /(^|\.)(youtube\.com|youtu\.be)$/.test(new URL(url).hostname);
+  const route = !url
+    ? "/api/ytmp3"
+    : youtube
+      ? audio
+        ? "/api/download/ytaudio"
+        : "/api/download/ytmp4"
+      : "/api/download";
+  const endpoint = new URL(route, "https://knightbotapi.stream");
+  if (url) endpoint.searchParams.set("url", url);
+  else endpoint.searchParams.set("query", arg);
+  if (youtube) endpoint.searchParams.set("format", audio ? "128kbps" : "480p");
+  else if (url) endpoint.searchParams.set("type", audio ? "mp3" : "mp4");
+  const r = await get(endpoint, { headers: { "X-API-Key": key } });
+  let json = "";
+  for await (const chunk of r.body) {
+    json += Buffer.from(chunk).toString();
+    if (json.length > 262144) throw Error("Oversized API response");
+  }
+  const data = JSON.parse(json);
+  if (data.success !== true || typeof data.result?.download !== "string")
+    throw Error("Invalid KnightBot response");
+  const media = new URL(data.result.download);
+  if (media.origin !== endpoint.origin || media.username || media.password)
+    throw Error("Untrusted media URL");
+  return get(media);
 }

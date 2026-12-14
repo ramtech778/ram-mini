@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { fork } from "node:child_process";
-import { diagnostics } from "./check.js";
+import { diagnostics, lightMode } from "./check.js";
 diagnostics();
 let pairNumber = process.env.PAIR_NUMBER,
   worker,
@@ -9,6 +9,9 @@ let pairNumber = process.env.PAIR_NUMBER,
 function launch() {
   const start = Date.now();
   worker = fork("./index.js", [], {
+    ...(lightMode()
+      ? { execArgv: ["--max-old-space-size=96", "--max-semi-space-size=2"] }
+      : {}),
     env: { ...process.env, PAIR_NUMBER: pairNumber },
     stdio: ["inherit", "inherit", "inherit", "ipc"],
   });

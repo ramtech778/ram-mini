@@ -198,12 +198,13 @@ test("session backup recovery and revoked session guard", () => {
   assert.throws(restore);
 });
 test("API fallback after extractor failure", async (t) => {
+  cinemaEnv(t, { LIGHT_MODE: "false" });
   const path = process.env.PATH;
   process.env.PATH = root;
   process.env.DOWNLOAD_API = "https://provider.invalid/api";
   t.mock.method(global, "fetch", async (url, opt) => {
     assert.equal(JSON.parse(opt.body).format, "mp3");
-    return new Response("fixture", {
+    return new Response("ID3fixture", {
       headers: { "Content-Type": "audio/mpeg" },
     });
   });
@@ -218,7 +219,7 @@ test("API fallback after extractor failure", async (t) => {
           dir,
           async () => {},
           async (data) =>
-            assert.equal(fs.readFileSync(data.audio.url, "utf8"), "fixture"),
+            assert.equal(fs.readFileSync(data.audio.url, "utf8"), "ID3fixture"),
         ),
     );
     assert.equal(fetch.mock.callCount(), 1);
@@ -271,6 +272,7 @@ test(
   },
 );
 test("MediaFire page and file with mocked HTTP responses", async (t) => {
+  cinemaEnv(t, { LIGHT_MODE: "false" });
   t.mock.method(global, "fetch", async (url) =>
     String(url).includes("download42.")
       ? new Response("data")
@@ -497,6 +499,7 @@ test(
       { mode: 0o700 },
     );
     cinemaEnv(t, {
+      LIGHT_MODE: "false",
       MOVIEBOX_ENABLED: "true",
       MOVIEBOX_PYTHON: root + "/resolver",
     });
@@ -532,6 +535,7 @@ test(
   needsFFmpeg,
   async (t) => {
     cinemaEnv(t, {
+      LIGHT_MODE: "false",
       MOVIEBOX_ENABLED: "true",
       MOVIEBOX_PYTHON: root + "/missing",
     });
@@ -736,7 +740,8 @@ test("generated replies retain original data and quotes without claiming channel
   assert.ok(sent.at(-1).text.includes(channelSettings.CHANNEL_URL));
   const long = { video: { url: "input" }, caption: "x".repeat(1020) };
   await sendReply(sock, sender, long);
-  assert.equal(sent.at(-2), long);
+  assert.equal(sent.at(-2).video, long.video);
+  assert.equal(sent.at(-2).caption, long.caption);
   assert.ok(sent.at(-1).text.includes(channelSettings.CHANNEL_URL));
   for (const command of [".menu", ".alive", ".qr test", ".uptime"]) {
     const data = await ask(command);
@@ -861,4 +866,248 @@ test("lookup matches server ID, retries a rejected channel forward once and pres
   assert.equal(attempts[1].forward.message.conversation, "Verified");
   assert.equal(attempts[1].contextInfo, undefined);
   assert.ok(attempts[2].text.includes(channelSettings.CHANNEL_URL));
+});
+
+const lightSettings = {
+  LIGHT_MODE: "true",
+  DOWNLOAD_API: "https://primary.invalid/convert",
+  DOWNLOAD_KEY: "first",
+  BACKUP_DOWNLOAD_API: "https://backup.invalid/convert",
+  BACKUP_DOWNLOAD_KEY: "second",
+  PATH: root,
+};
+test("light downloads retry only the backup after bad, partial or oversized responses", async (t) => {
+  cinemaEnv(t, lightSettings);
+  const mock = t.mock.method(global, "fetch", async (url, opt) => {
+    const isPrimary = url === lightSettings.DOWNLOAD_API;
+    assert.equal(
+      opt.headers.authorization,
+      isPrimary ? "Bearer first" : "Bearer second",
+    );
+    assert.equal(opt.redirect, "error");
+    const body = JSON.parse(opt.body);
+    assert.equal(body.quality, "auto");
+    assert.equal(body.format, "mp3");
+    const headers = { "content-type": "audio/mpeg" };
+    if (isPrimary) {
+      switch (body.query) {
+        case "network":
+          throw Error("offline");
+        case "server":
+          return new Response(null, { status: 503 });
+        case "partial":
+          return new Response("ID3fixture", { status: 206, headers });
+        case "truncated":
+          return new Response("ID3fixture", {
+            headers: { ...headers, "content-length": "100" },
+          });
+        case "oversize":
+          return new Response(null, {
+            headers: {
+              ...headers,
+              "content-length": String(body.maxBytes + 1),
+            },
+          });
+        case "invalid":
+          return new Response("<html>oops</html>", { headers });
+        default:
+          return new Response("not media");
+      }
+    }
+    assert.equal(url, lightSettings.BACKUP_DOWNLOAD_API);
+    return new Response("ID3fixture", { headers });
+  });
+  const failures = [
+    "network",
+    "server",
+    "partial",
+    "truncated",
+    "oversize",
+    "invalid",
+    "wrong type",
+  ];
+  let delivered = 0;
+  for (const query of failures) {
+    await queue(
+      "audio",
+      async () => {},
+      (dir) =>
+        download(
+          "song",
+          query,
+          dir,
+          async () => {},
+          async (data) => {
+            assert.equal(fs.readFileSync(data.audio.url, "utf8"), "ID3fixture");
+            delivered++;
+          },
+        ),
+    );
+    assert.deepEqual(fs.readdirSync(".work"), []);
+  }
+  assert.equal(mock.mock.callCount(), 2 * failures.length);
+  assert.equal(delivered, failures.length);
+});
+test("automatic links reach the API in light mode and do not contact local extractors", async (t) => {
+  cinemaEnv(t, { ...lightSettings, BACKUP_DOWNLOAD_API: "" });
+  const sources = [
+    "youtube.com",
+    "instagram.com",
+    "facebook.com",
+    "tiktok.com",
+    "x.com",
+    "mediafire.com",
+  ];
+  const seen = [];
+  const previous = cfg.mode;
+  cfg.mode = "public";
+  t.after(() => {
+    cfg.mode = previous;
+  });
+  t.mock.method(global, "fetch", async (url, opt) => {
+    assert.equal(url, lightSettings.DOWNLOAD_API);
+    const body = JSON.parse(opt.body);
+    seen.push([new URL(body.url).hostname, body.format, body.quality]);
+    return new Response("bad media", {
+      headers: { "content-type": "video/mp4" },
+    });
+  });
+  for (const host of sources)
+    await ask("see https://" + host + "/example", false);
+  assert.deepEqual(
+    seen,
+    sources.map((h) => [h, h === "mediafire.com" ? "file" : "mp4", "auto"]),
+  );
+  assert.deepEqual(fs.readdirSync(".work"), []);
+  assert.match((await ask(".tomp3")).text, /light mode/);
+});
+test("MediaFire streams a multi-chunk document to disk, with cleanup on send failure", async (t) => {
+  cinemaEnv(t, lightSettings);
+  let chunks = 0;
+  const mock = t.mock.method(
+    global,
+    "fetch",
+    async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (chunks === 128) return controller.close();
+            controller.enqueue(new Uint8Array(65536));
+            chunks++;
+          },
+        }),
+        {
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-disposition": 'attachment; filename="example.pdf"',
+          },
+        },
+      ),
+  );
+  await assert.rejects(
+    queue(
+      "doc",
+      async () => {},
+      (dir) =>
+        download(
+          "mediafire",
+          "https://mediafire.com/file/1",
+          dir,
+          async () => {},
+          async (data) => {
+            assert.equal(data.fileName, "example.pdf");
+            assert.equal(fs.statSync(data.document.url).size, 8388608);
+            throw Error("send failed");
+          },
+        ),
+    ),
+    /send failed/,
+  );
+  assert.equal(mock.mock.callCount(), 1);
+  assert.deepEqual(fs.readdirSync(".work"), []);
+});
+import { diagnostics } from "./check.js";
+test("light startup bypasses tool probes, even with automatic installation enabled", (t) => {
+  cinemaEnv(t, { ...lightSettings, AUTO_INSTALL: "true" });
+  const calls = [];
+  t.mock.method(console, "info", (...args) => calls.push(args.join(" ")));
+  diagnostics();
+  const output = calls.join("\n");
+  assert.match(output, /Light mode/);
+  assert.doesNotMatch(
+    output,
+    /ffmpeg|yt-dlp|Installing|primary.invalid|backup.invalid/,
+  );
+});
+test(
+  "light movie verification reads MP4 metadata without an external tool",
+  needsFFmpeg,
+  async (t) => {
+    const { data, pin } = fixture();
+    cinemaEnv(t, {
+      ...lightSettings,
+      MOVIEBOX_ENABLED: "true",
+      MOVIEBOX_PYTHON: "missing",
+    });
+    t.mock.method(
+      global,
+      "fetch",
+      async () =>
+        new Response(data, { headers: { "content-type": "video/mp4" } }),
+    );
+    let sent = 0;
+    await deliver({
+      entry: {
+        subject: "1",
+        files: [{ id: "1" }],
+        alternatives: [{ ...pin, url: "https://archive.invalid/a.mp4" }],
+      },
+      title: "Demo",
+      sender: "light",
+      reply: async (text) => assert.doesNotMatch(text, /Movie Box/),
+      send: async (d) => {
+        assert.deepEqual(fs.readFileSync(d.document.url), data);
+        sent++;
+      },
+      stream: () => assert.fail(),
+    });
+    assert.equal(sent, 1);
+  },
+);
+test("KnightBot fallback keeps its API key off media requests", async (t) => {
+  cinemaEnv(t, { ...lightSettings, KNIGHTBOT_API_KEY: "knight-test" });
+  const calls = [];
+  t.mock.method(global, "fetch", async (url, opt) => {
+    calls.push(String(url));
+    if (calls.length < 3) return new Response(null, { status: 503 });
+    if (calls.length === 3) {
+      assert.equal(opt.headers["X-API-Key"], "knight-test");
+      return Response.json({
+        success: true,
+        result: { download: "https://knightbotapi.stream/download/sample" },
+      });
+    }
+    assert.equal(opt.headers, undefined);
+    return new Response("ID3fixture", {
+      headers: { "content-type": "audio/mpeg" },
+    });
+  });
+  let delivered = false;
+  await queue(
+    "knight",
+    async () => {},
+    (dir) =>
+      download(
+        "song",
+        "example",
+        dir,
+        async () => {},
+        async (data) => {
+          delivered = fs.existsSync(data.audio.url);
+        },
+      ),
+  );
+  assert.ok(delivered);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(fs.readdirSync(".work"), []);
 });

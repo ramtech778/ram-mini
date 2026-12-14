@@ -1,7 +1,10 @@
+import { config } from "dotenv";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+export const lightMode = () => process.env.LIGHT_MODE === "true";
 export function setup() {
+  if (lightMode()) return;
   process.env.PATH =
     process.cwd() +
     "/.venv/bin:" +
@@ -24,6 +27,25 @@ export function diagnostics() {
         ? "MP4 ready"
         : "missing • using text",
     );
+  if (lightMode()) {
+    const status = (key) => {
+      const value = process.env[key];
+      if (!value) return "unset";
+      try {
+        const u = new URL(value);
+        if (u.protocol === "https:" && !u.username && !u.password)
+          return "configured";
+      } catch {}
+      return "invalid";
+    };
+    console.info(
+      "Light mode • primary",
+      status("DOWNLOAD_API"),
+      "• backup",
+      status("BACKUP_DOWNLOAD_API"),
+    );
+    return;
+  }
   for (const tool of ["ffmpeg", "yt-dlp"]) {
     const run = (name, args) =>
       spawnSync(name, args, { encoding: "utf8", timeout: 120000 });
@@ -59,5 +81,10 @@ export function free() {
   const d = fs.statfsSync(".");
   return d.bavail * d.bsize;
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+if (
+  process.argv[1] &&
+  pathToFileURL(process.argv[1]).href === import.meta.url
+) {
+  config();
   diagnostics();
+}

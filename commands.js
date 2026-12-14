@@ -1,3 +1,4 @@
+import { lightMode } from "./check.js";
 import { sendReply, forwardPost } from "./channel.js";
 import {
   downloadMediaMessage,
@@ -120,7 +121,8 @@ async function status(ping) {
 const recent = new Map(),
   seen = new Map();
 function remember(map, k, v) {
-  if (map.size >= 5000) map.delete(map.keys().next().value);
+  if (map.size >= (lightMode() ? 1000 : 5000))
+    map.delete(map.keys().next().value);
   map.set(k, v);
 }
 export function participant(meta, ...ids) {
@@ -406,6 +408,10 @@ export async function handle(s, m) {
       case "sticker":
       case "toimg":
       case "tomp3": {
+        if (lightMode())
+          return await reply(
+            "⚠ Local conversion is unavailable in light mode.",
+          );
         await queue(sender, reply, async (dir) => {
           const input = dir + "/input";
           await streamTo(await receive(), input, 20 * 1048576);

@@ -1,3 +1,4 @@
+import { lightMode } from "./check.js";
 import { proto, getContentType } from "@whiskeysockets/baileys";
 
 function config() {
@@ -32,6 +33,9 @@ async function followUp(sock, to, text) {
 
 // Generated content never inherits attribution from a command, quote or download.
 export async function sendReply(sock, to, data, options) {
+  // Supplying a thumbnail field prevents Baileys from invoking FFmpeg.
+  if (lightMode() && data.video && data.jpegThumbnail === undefined)
+    data = { ...data, jpegThumbnail: Buffer.alloc(0) };
   const { url, name } = config();
   const send = (content) => sock.sendMessage(to, content, options);
   if (!url) return send(data);
@@ -78,7 +82,8 @@ export function rememberPost(post) {
   if (!allowed.has(getContentType(post.message))) return;
   const bytes = proto.Message.encode(post.message).finish();
   if (bytes.length > 512 * 1024) return;
-  if (recent.size >= 24) recent.delete(recent.keys().next().value);
+  if (recent.size >= (lightMode() ? 4 : 24))
+    recent.delete(recent.keys().next().value);
   recent.set(key, bytes);
 }
 

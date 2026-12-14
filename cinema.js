@@ -4,7 +4,8 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import { setTimeout as wait } from "node:timers/promises";
-import { free } from "./check.js";
+import { getVideoMetadata } from "@whiskeysockets/baileys";
+import { free, lightMode } from "./check.js";
 import { queue, run, streamTo, limit, timeout } from "./download.js";
 
 // These exact Library of Congress editions carry the Public Domain Mark.
@@ -148,7 +149,8 @@ async function verify(file, path, reply) {
       if (total > file.bytes) throw Error("Oversized file");
       hash.update(data);
       if ((total * 100) / file.bytes >= step && step < 100) {
-        if (free() < 128 * 1048576) throw Error("Insufficient storage");
+        if (free() < (lightMode() ? 32 : 128) * 1048576)
+          throw Error("Insufficient storage");
         await reply("↓ Verifying media · " + step + "%").catch(() => {});
         step += 25;
       }
@@ -196,6 +198,7 @@ export async function deliver({
     } catch {}
   }
   const primary =
+    !lightMode() &&
     entry.subject &&
     Array.isArray(entry.files) &&
     entry.files.length > 0 &&
@@ -220,36 +223,40 @@ export async function deliver({
         try {
           await retry(async () => {
             fs.rmSync(path, { force: true });
-            if (free() < file.bytes + 256 * 1048576)
+            if (free() < file.bytes + (lightMode() ? 64 : 256) * 1048576)
               throw Error("Insufficient storage");
             await verify(file, path, reply);
           });
-          await run(
-            "ffmpeg",
-            [
-              "-nostdin",
-              "-v",
-              "error",
-              "-xerror",
-              "-protocol_whitelist",
-              "file",
-              "-f",
-              "mov",
-              "-i",
-              path,
-              "-map",
-              "0:v:0",
-              "-map",
-              "0:a?",
-              "-c",
-              "copy",
-              "-f",
-              "null",
-              "-",
-            ],
-            dir,
-            file.bytes,
-          );
+          if (lightMode()) {
+            const meta = await getVideoMetadata(path);
+            if (!meta?.width || !meta.height) throw Error("Invalid MP4");
+          } else
+            await run(
+              "ffmpeg",
+              [
+                "-nostdin",
+                "-v",
+                "error",
+                "-xerror",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
+                "-i",
+                path,
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a?",
+                "-c",
+                "copy",
+                "-f",
+                "null",
+                "-",
+              ],
+              dir,
+              file.bytes,
+            );
           await reply("✓ 100% · File verified");
           if (upload) {
             try {

@@ -10,7 +10,7 @@ import makeWASocket, {
 import pino from "pino";
 import { cfg, handle, phone } from "./commands.js";
 import { backup, restore, valid } from "./session.js";
-import { setup } from "./check.js";
+import { setup, lightMode } from "./check.js";
 process.umask(0o077);
 setup();
 const logger = pino();
@@ -79,6 +79,7 @@ const s = makeWASocket({
   browser: Browsers.ubuntu("Chrome"),
   markOnlineOnConnect: false,
   syncFullHistory: false,
+  ...(lightMode() ? { shouldSyncHistoryMessage: () => false } : {}),
 });
 let saving = Promise.resolve(),
   requested = false,

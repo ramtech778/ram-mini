@@ -4,7 +4,48 @@
 
 This is an unofficial WhatsApp client. Linking a personal account can lead to account restrictions. Only save media you own or have permission to download. The bot cannot verify licensing. Keep private mode enabled unless you trust the people who can send it messages.
 
-## Pterodactyl and NobleHost JavaScript panels
+## Bot-Hosting.net • 256–512 MB
+
+1. Select Node.js 22. Extract the project files in the server root so `package.json` sits beside `start.js`. Preserve existing session folders and settings. Install dependencies with `npm ci --omit=dev`.
+2. Copy `.env.example` to `.env` on the host or use private panel variables. If you already have a configuration, merge the following settings and enter your provider details. Never commit private keys.
+3. Run `npm run check` to check configuration without contacting providers. Select `start.js` as the main file or use `node start.js`. Run one instance. This enables restart supervision without keeping npm running. Enter your WhatsApp number at the prompt or set `PAIR_NUMBER` privately if stdin is unavailable.
+4. Try `.menu`, `.alive` and an authorized `.video` link. Supported incoming links from permitted users trigger downloads automatically. Use explicit commands for your own outgoing messages. Private mode and the cinema access setting still apply.
+
+```dotenv
+LIGHT_MODE=true
+AUTO_INSTALL=false
+MAX_FILE_MB=32
+DOWNLOAD_TIMEOUT_MS=120000
+DOWNLOAD_API=
+DOWNLOAD_KEY=
+BACKUP_DOWNLOAD_API=
+BACKUP_DOWNLOAD_KEY=
+```
+
+Light mode skips FFmpeg, Python, yt-dlp, local tool installation, video thumbnail generation and WhatsApp history sync. The supervisor sets a 96 MiB V8 old-space limit for the worker. The supervisor, native memory and media buffers use additional RAM. Monitor actual panel usage and prefer 512 MB for busy groups.
+
+Menu, Alive, group management, TMDB, AniList and authorized direct movie sources remain available. The Python Movie Box resolver is skipped. Cinema files retain size and SHA-256 checks and use Baileys for MP4 metadata. Local conversions `.sticker`, `.toimg` and `.tomp3` require full mode. Use `.play` or `.ytmp3` for provider-supported audio.
+
+### Download API contract
+
+Configure at least one trusted HTTPS endpoint. No provider account or API keys are bundled. Both endpoints must accept an HTTPS POST with a JSON body. Each key is sent only to its own endpoint as `Authorization: Bearer …`. Leave it blank if the endpoint requires no authentication. Redirects are rejected.
+
+| Field | Meaning |
+| --- | --- |
+| `url` or `query` | Supported media link or title search |
+| `format` | `mp4` for video, `mp3` for audio or `file` for MediaFire |
+| `quality` | `auto` asks for the best compatible quality within the size limit |
+| `maxBytes` | Maximum response size in bytes |
+
+YouTube, Instagram, Facebook, TikTok, X/Twitter and MediaFire depend on provider support and authorization. Return HTTP 200 with raw bytes of type `video/mp4`, `audio/mpeg` or `application/octet-stream` respectively. MediaFire may include a filename via Content-Disposition. JSON link responses, HTML and partial responses are unsupported. Include an accurate Content-Length when available.
+
+The bot streams the response to a private temporary file and checks transfer size, declared length and MP4 video metadata or MP3 header. Failed requests, timeouts and invalid media trigger backup automatically. Timeout applies per provider. A WhatsApp send failure does not repeat the download. Job files are removed after success or failure. Both providers may receive the link or search. A missing length and checksum can prevent detection of a truncated response.
+
+Set `KNIGHTBOT_API_KEY` only to opt into the existing KnightBot adapter as a final fallback for supported MP3 and MP4 requests. It sends the link or audio search to knightbotapi.stream, accepts only same-origin download URLs and keeps the key off the media request. MediaFire uses the two configured POST providers only.
+
+## Full mode • Pterodactyl and NobleHost JavaScript panels
+
+Set `LIGHT_MODE=false` for the local tool workflow. Existing installations without this variable retain full mode.
 
 1. Select Node.js 22, 4096 MB RAM, 100% CPU and 25 GB storage. Deploy the root of `ramtech778/ram-mini` from `main` with persistent storage. Run **one instance**. No inbound port is needed.
 2. Set install command `npm ci`. Set startup file `start.js` or startup command `npm start`. If only a shell command is available use `node start.js` after installation. Use a restart delay for panel crash recovery. Avoid endless restarts on exit code 2.
@@ -27,11 +68,11 @@ For a local setup run `npm ci`, optionally copy `.env.example` to `.env`, then r
 
 ## Download limits and privacy
 
-One media job runs at a time, up to ten total including waiting jobs and one per sender. Low disk or memory can reject a job. There is no daily quota or media duration cap. The default 64 MiB transfer ceiling and 30-minute extractor timeout are configurable via `MAX_FILE_MB` and `DOWNLOAD_TIMEOUT_MS`. Adjust for host and WhatsApp limits. Downloads report queue, download, fallback and upload stages. Provider restrictions, sign-in requirements, changed HTML, network limits and unsupported codecs can prevent delivery. No DRM or login bypass is provided.
+One media job runs at a time, up to ten total in full mode or three in light mode including waiting jobs and one per sender. Low disk or memory can reject a job. There is no daily quota or media duration cap. The full-mode default 64 MiB transfer ceiling and 30-minute extractor timeout are configurable via `MAX_FILE_MB` and `DOWNLOAD_TIMEOUT_MS`. Adjust for host and WhatsApp limits. Downloads report queue, download, fallback and upload stages. Provider restrictions, sign-in requirements, changed HTML, network limits and unsupported codecs can prevent delivery. No DRM or login bypass is provided.
 
-Optional fallback sends an HTTPS POST to `DOWNLOAD_API` with JSON fields `url` or `query`, `format` (mp3, mp4 or file) and `maxBytes`. Set `DOWNLOAD_KEY` for bearer authentication. The provider must return raw audio/mpeg, video/mp4 or application/octet-stream bytes without redirects. Use a trusted provider only. Commands can send links, searches and text to external services.
+Full mode first tries local extraction, then the same primary and backup API contract. Commands can send links, searches and text to external services.
 
-Tests use simulated WhatsApp messages and HTTP responses. The two local media tests skip when tools are absent. Verify pairing, reconnection, actual videos, group permissions and each provider with authorized samples on the host before enabling public mode.
+Tests use simulated WhatsApp messages and HTTP responses. Local tool-dependent tests skip when tools are absent. Verify pairing, reconnection, actual videos, group permissions and each provider with authorized samples on the host before enabling public mode.
 
 ## Cinema and anime
 
@@ -45,7 +86,7 @@ Tests use simulated WhatsApp messages and HTTP responses. The two local media te
 
 The cinema commands are public even in private mode. Set `MOVIES_PUBLIC=false` to follow the normal bot mode. Movie access does not grant any administrative permissions. There is no extra daily quota. The shared download queue still applies.
 
-**Pterodactyl** — Use a Node 22 egg with persistent storage and FFmpeg on PATH. Run `npm ci` in the project root, then use `node start.js` as the startup command or `start.js` as the main file. Use the panel's private variables or a protected `.env` file. Run `npm run check` and `npm test`. The Python adapter is optional. The built-in public-domain files and other direct sources work without Python.
+**Pterodactyl in full mode** — Use a Node 22 egg with persistent storage and FFmpeg on PATH. Run `npm ci` in the project root, then use `node start.js` as the startup command or `start.js` as the main file. Use the panel's private variables or a protected `.env` file. Run `npm run check` and `npm test`. The Python adapter is optional. The built-in public-domain files and other direct sources work without Python.
 
 Two Library of Congress editions with the Public Domain Mark are bundled as verified catalog entries. Try `.movie The Morning Alarm` (1896) or `.movie Newark Athlete No. 1` (1891). Both use the [Internet Archive](https://archive.org/) and need outbound HTTPS. No files are stored permanently.
 
@@ -86,7 +127,7 @@ The following template uses placeholders. Replace every value with verified reco
 
 - Keys use `movie:TMDB_ID`, `tv:TMDB_ID:SEASON:EPISODE`, `anime:ANILIST_ID:EPISODE`, `anime:ANILIST_ID` for films or `archive:ARCHIVE_IDENTIFIER` for the two built-in editions. Each episode requires its own approval. Hashes are lowercase hexadecimal. Use trusted original files and `sha256sum` to check them.
 - Movie Box runs first for approved subjects with pinned file IDs, hosts, sizes and hashes. Missing dependencies, restrictions, timeouts, mismatches and incomplete files trigger fallback. The existing `MEDIA_PROVIDER_URL` setting supplies the base for `/embed/download/{kind}/{id}/…` when the entry includes `provider`. It must return a direct MP4 matching the recorded size and digest. HTML embeds and unverified default domains are excluded.
-- Within a provider, the bot prefers the highest resolution that fits `MAX_FILE_MB`. It checks transfer size, SHA-256 and FFmpeg video packet parsing before delivery. Each failed transfer gets one retry with a fresh file. `DOWNLOAD_TIMEOUT_MS` applies to each transfer. Only fallback URLs explicitly marked public and free of query strings and fragments are shared. Signed URLs stay private. Oversized public files require enough temporary space for verification and are delivered by link only.
+- Within a provider, the bot prefers the highest resolution that fits `MAX_FILE_MB`. It checks transfer size, SHA-256 and either Baileys video metadata in light mode or FFmpeg video packet parsing in full mode before delivery. Each failed transfer gets one retry with a fresh file. `DOWNLOAD_TIMEOUT_MS` applies to each transfer. Only fallback URLs explicitly marked public and free of query strings and fragments are shared. Signed URLs stay private. Oversized public files require enough temporary space for verification and are delivered by link only.
 - Confirm the exact ID before adding a title. Title searches can return similarly named releases. On a blocked metadata endpoint, use the numeric ID for an already approved entry. Retain the catalog and virtual environment across redeployments.
 
 ## WhatsApp Channel replies
@@ -103,6 +144,6 @@ CHANNEL_FORWARD=true
 Use the channel's numeric JID ending in `@newsletter` and its official HTTPS WhatsApp channel invite URL. Copy the channel link itself without tracking parameters or a post number. Use the actual channel name. The JID and invite code are different identifiers. Confirm they belong to the same channel before enabling forwarding.
 
 - Generated replies such as menu, alive, text, images, videos, documents and download updates include the configured name and link. Audio, stickers and long captions use a separate link message. A missing or invalid URL leaves ordinary replies unchanged. Reactions and moderation actions do not receive links.
-- To forward a real post, the owner can send `.channel 123` in the destination chat, replacing 123 with the numeric server post ID from the channel post link. The linked account must have access to the channel. The bot checks up to 24 recent direct channel posts held in memory, then requests up to 50 channel updates from WhatsApp. Only a matching server ID and supported post content can be forwarded. Quoted messages and user-supplied forwarding labels cannot supply attribution.
+- To forward a real post, the owner can send `.channel 123` in the destination chat, replacing 123 with the numeric server post ID from the channel post link. The linked account must have access to the channel. The bot checks up to 24 (four in light mode) recent direct channel posts held in memory, then requests up to 50 channel updates from WhatsApp. Only a matching server ID and supported post content can be forwarded. Quoted messages and user-supplied forwarding labels cannot supply attribution.
 - Set `CHANNEL_FORWARD=false` to disable channel forwarding while retaining the link on generated replies. Leave `CHANNEL_URL` blank to remove that link. If a channel-attributed send fails, the bot retries once as an ordinary forward and sends the configured link separately. If the original post cannot be verified, the bot sends a text notice instead.
 - Baileys 7.2.2 serialization is covered by `npm test`. Client rendering, access to channel history and delivery of older media depend on WhatsApp. After setup, check `.menu`, `.alive`, an audio download and a known `.channel` post in a private test chat.
