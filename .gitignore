@@ -1,1 +1,4 @@
-node_modules/\nsession/\n.env\nsettings.json\n
+node_modules/
+session/
+.env
+settings.json
